@@ -1,26 +1,26 @@
 # The test version on Railway
 
-**On hold since 30 December 2026.** Railway needs a paid plan first, and that is decided later. Until then development goes on without it. The settings below are kept for that day, and were written for the free plan. Hosting for a real shop is chosen later. Nothing is deployed yet.
+Set up on 31 December 2026, on Joseph's Hobby plan, in the project **jumlisha-test**. Invented data only. Hosting for a real shop is chosen later.
 
-| Service | Kind | Settings file |
+| Service | What it is | Address |
 | --- | --- | --- |
-| web | Website, static. Free, and does not sleep | `apps/web/railway.json` |
-| api | Service, up to 0.5 GB memory | `apps/api/railway.json` |
-| db | PostgreSQL, up to 0.5 GB of data | None |
+| web | The app, served by Caddy (`deploy/web/`). It also passes `/api` to the server over the private network, so the app and the server share one address and Safari keeps the session cookie | https://web-production-ea5d77e6.up.railway.app |
+| api | The server. Database changes run before each release | Private only: `api.railway.internal:3300` |
+| Postgres | The database | Private only |
+| mail | Mailpit, a mock mail server. It catches every email; nothing is sent to anyone. The inbox needs the user `joseph` and the password in the mail service's `MAIL_UI_PASSWORD` setting | https://mail-production-547865c4.up.railway.app |
 
-The free plan gives one project, up to three services and $5 of use a month. The server and the database sleep when idle, so the first request can be slow. A sale never waits for them.
+Every merge to `main` deploys web and api. The scanning trial is at `/trial/scan`, for the iPhone test.
 
-## Setting it up
+## Settings
 
-1. Create one project with the three services. For web and api, connect this repository, keep the root folder as it is, and point each service at its settings file above.
-2. On web: output directory `apps/web/dist`, fallback file `index.html`, and `VITE_API_URL` set to the address of api.
-3. On api: `HOST` is `0.0.0.0` and `WEB_ORIGIN` is the address of web. `ADMIN_DATABASE_URL` is the address of the database. `DATABASE_URL` is the same address with the user `jumlisha_app` and a new long random password made of letters and digits.
-4. Never set `OFFLINE_TRIAL` or `SMS_OUTBOX` on Railway. The first has no sign-in; the second shows sign-in codes.
-5. On api also set `NODE_ENV` to `production`, `APP_URL` to the address people open (invitation links use it), and `TRUST_PROXY` to the number of proxies in front of the server: `1` behind Railway alone. A wrong `TRUST_PROXY` breaks the limits on tries: too high lets anyone pretend to be another address, unset makes everyone share one.
-6. Open `/api/health` on api, then `/trial/scan` on web.
+Secrets are made by Railway (`${{secret()}}`) and live only in the service settings, never in the repository.
 
-Migrations run before each release with the admin address. The server itself starts without it.
+- **api:** `ADMIN_DATABASE_URL` (the database owner, for migrations only; the server starts without it), `DATABASE_URL` (the user `jumlisha_app` with `APP_DB_PASSWORD`), `HOST=::`, `PORT=3300`, `APP_URL` (the web address), `TRUST_PROXY=2` (Railway's edge and Caddy), `SMTP_URL=smtp://mail.railway.internal:1025`, `MAIL_FROM`, `APPROVAL_SECRET`. The start command sets `NODE_ENV=production`.
+- **web:** `API_ADDRESS=http://api.railway.internal:3300`, `PORT=8080`.
+- **mail:** `MP_UI_AUTH`, and the SMTP and inbox listening on IPv6 for the private network.
 
-## To settle in phase 1
+Never set `OFFLINE_TRIAL`, `SMS_OUTBOX` or `INSECURE_COOKIE` on Railway. A wrong `TRUST_PROXY` breaks the limits on tries: too high lets anyone pretend to be another address, too low makes everyone share one.
 
-Web and api have different addresses under `up.railway.app`, and browsers treat those as different sites. Safari blocks cookies between different sites, so signing in with a cookie would fail on an iPhone. Either use one domain of our own for both, or keep the session another way.
+## Cost
+
+The Hobby plan includes $5 of use a month. Four small services that do not sleep cost about $5 to $10 a month. The server does not sleep, because the app reaches it over the private network.
