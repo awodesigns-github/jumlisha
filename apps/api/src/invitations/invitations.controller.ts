@@ -172,8 +172,8 @@ export class InvitationsController {
       const joined = await this.accept(db, hash, session.personId);
       let businessId = session.business?.id ?? null;
       if (joined.status === 'active') {
-        await db.query('select session_set_business($1, $2)', [session.sessionId, joined.businessId]);
-        businessId = joined.businessId;
+        const { rows } = await db.query<{ ok: boolean }>('select session_set_business($1, $2) as ok', [session.sessionId, joined.businessId]);
+        if (rows[0]!.ok) businessId = joined.businessId;
       }
       await this.recordJoin(db, joined, session.personId, session.deviceId, address);
       return readMe(db, session.personId, businessId);

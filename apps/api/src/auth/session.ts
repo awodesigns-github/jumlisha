@@ -126,11 +126,12 @@ export async function startSession(
     if (rows.length === 1) businessId = rows[0]!.id;
   }
   const token = newToken();
-  await db.query('select session_start($1, $2, $3, $4, $5, $6)', [
+  // The database keeps the business only where the person is active and the device is not removed.
+  const { rows } = await db.query<{ kept: string | null }>('select session_start($1, $2, $3, $4, $5, $6) as kept', [
     crypto.randomUUID(), sha256(token), personId, deviceId, businessId, SESSION_DAYS,
   ]);
   response.cookie(SESSION_COOKIE, token, { ...cookieOptions(), maxAge: SESSION_DAYS * 24 * 3600 * 1000 });
-  return businessId;
+  return rows[0]?.kept ?? null;
 }
 
 export function clearSessionCookie(response: Response): void {

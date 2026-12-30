@@ -27,21 +27,21 @@ export class AuthService {
   ) {}
 
   /**
-   * Checks a password with the limits on tries. Each try is saved in its own transaction, so a
-   * refusal afterwards cannot undo it. Throws `paused` while the account is paused.
+   * Checks a password with the limits on tries. The try is first reserved as a wrong one, in one
+   * locked step with the pause check, so tries sent at the same moment cannot pass the limit.
+   * Only a right password turns it into a right try. Throws `paused` while the account is paused.
    */
   async tryPassword(account: string, deviceId: string, address: string | null, stored: string | null, password: string): Promise<boolean> {
     const { rows } = await this.database.outside((db) =>
-      db.query<{ until: Date | null }>('select sign_in_paused_until($1, $2, $3, $4, $5, $6) as until', [
-        account, deviceId, address, ACCOUNT_LIMIT, ADDRESS_LIMIT, WINDOW_MINUTES,
-      ]),
+      db.query<{ try_id: string | null; paused_until: Date | null }>(
+        'select * from sign_in_try_reserve($1, $2, $3, $4, $5, $6, $7, $8)',
+        [account, deviceId, address, SIGN_IN_TRIES, SIGN_IN_PAUSE_MINUTES, ACCOUNT_LIMIT, ADDRESS_LIMIT, WINDOW_MINUTES],
+      ),
     );
-    const until = rows[0]?.until;
-    if (until) throw new ApiException({ code: 'paused', retryAt: until.toISOString() });
+    const reserved = rows[0]!;
+    if (!reserved.try_id) throw new ApiException({ code: 'paused', retryAt: reserved.paused_until!.toISOString() });
     const ok = await passwordMatches(stored, password);
-    await this.database.outside((db) =>
-      db.query('select sign_in_try_add($1, $2, $3, $4, $5, $6)', [account, deviceId, address, ok, SIGN_IN_TRIES, SIGN_IN_PAUSE_MINUTES]),
-    );
+    if (ok) await this.database.outside((db) => db.query('select sign_in_try_right($1)', [reserved.try_id]));
     return ok;
   }
 
