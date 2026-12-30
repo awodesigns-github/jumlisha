@@ -1,0 +1,187 @@
+import { ArrowLeft, Users } from 'lucide-react';
+import type { FormEvent, ReactNode } from 'react';
+import { NavLink, useLocation, useNavigate } from 'react-router';
+import { LogoMark, LogoMobile, Logo, PanelLogo, PatternBand } from './brand';
+import { IconButton } from './button';
+import { cn } from './cn';
+import { useText } from './text';
+
+interface AuthScreenProps {
+  title: string;
+  intro?: ReactNode;
+  children?: ReactNode;
+  /** Buttons at the foot on a phone, under the form on a tablet or laptop. */
+  actions?: ReactNode;
+  onSubmit?: () => void;
+  /** "Step 1 of 2" and the like, above the title. */
+  step?: string;
+}
+
+/**
+ * The screens seen around sign-in: 1.1 to 1.19 on a phone, 1.26 on a tablet, 1.20 to 1.25 on a laptop.
+ * Never lists staff names.
+ */
+export function AuthScreen({ title, intro, children, actions, onSubmit, step }: AuthScreenProps) {
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    onSubmit?.();
+  };
+  const column = 'md:w-full md:max-w-[480px] lg:max-w-[440px]';
+  const content = (
+    <>
+      <div className={cn('flex flex-1 flex-col gap-20 p-16 md:flex-none md:gap-24 md:p-0', column)}>
+        <div className="hidden md:block lg:hidden">
+          <Logo />
+        </div>
+        <div className="flex flex-col gap-4">
+          {step && <p className="type-body pb-12 text-muted-foreground">{step}</p>}
+          <h1 className="type-page text-foreground">{title}</h1>
+          {intro && <p className="type-body text-muted-foreground">{intro}</p>}
+        </div>
+        {children}
+      </div>
+      {actions && <div className={cn('flex flex-col gap-12 px-16 pt-12 pb-24 md:px-0 md:pt-24', column)}>{actions}</div>}
+    </>
+  );
+  const wrap = 'flex flex-1 flex-col md:items-center md:justify-center md:py-48';
+  return (
+    <div className="flex min-h-dvh flex-col bg-background lg:flex-row">
+      <aside aria-hidden className="relative hidden w-[520px] shrink-0 items-center justify-center overflow-hidden bg-panel lg:flex">
+        <PatternBand size="panel" className="absolute top-0 left-0" />
+        <PanelLogo />
+        <PatternBand size="panel" className="absolute bottom-0 left-0" />
+      </aside>
+      <main className="flex flex-1 flex-col">
+        <PatternBand size="slim" className="md:hidden" />
+        <PatternBand size="tall" className="hidden md:block lg:hidden" />
+        <div className="px-16 pt-20 pb-8 md:hidden">
+          <LogoMobile />
+        </div>
+        {onSubmit ? (
+          <form noValidate onSubmit={submit} className={wrap}>
+            {content}
+          </form>
+        ) : (
+          <div className={wrap}>{content}</div>
+        )}
+      </main>
+    </div>
+  );
+}
+
+interface AppScreenProps {
+  title: string;
+  /** Where the arrow goes. No arrow when left out. */
+  back?: string;
+  aside?: ReactNode;
+  children?: ReactNode;
+  actions?: ReactNode;
+  /** A side panel on a laptop, as on screen 8.10. */
+  panel?: ReactNode;
+  initials: string;
+  canSeePeople: boolean;
+}
+
+/** Signed-in screens: a band and a title on a phone, a side rail on a laptop. */
+export function AppScreen({ title, back, aside, children, actions, panel, initials, canSeePeople }: AppScreenProps) {
+  const { t } = useText();
+  const navigate = useNavigate();
+  return (
+    <div className="flex min-h-dvh bg-background">
+      <nav aria-label={t.common.appName} className="hidden w-[96px] shrink-0 flex-col items-center gap-16 border-r border-border bg-card py-16 lg:flex">
+        <NavLink to="/" aria-label={t.common.home}>
+          <LogoMark />
+        </NavLink>
+        {canSeePeople && <RailItem to="/people" label={t.common.people} icon={<Users size={24} aria-hidden />} also="/roles" />}
+        <NavLink to="/" className="mt-auto flex flex-col items-center gap-2">
+          <span className="shape type-label-small flex size-40 items-center justify-center bg-muted text-foreground">{initials}</span>
+          <span className="sr-only">{t.common.home}</span>
+        </NavLink>
+      </nav>
+      <div className="flex min-w-0 flex-1 flex-col">
+        <PatternBand size="slim" className="lg:hidden" />
+        <main className="flex flex-1 flex-col lg:flex-row">
+          <div className="flex min-w-0 flex-1 flex-col">
+            <div className="flex flex-1 flex-col gap-16 p-16 lg:gap-24 lg:px-24 lg:py-24">
+              <header className="flex items-center gap-8">
+                {back && (
+                  <IconButton label={t.common.back} onClick={() => void navigate(back)} className="lg:hidden">
+                    <ArrowLeft size={24} aria-hidden />
+                  </IconButton>
+                )}
+                <h1 className="type-page min-w-0 flex-1 text-foreground">{title}</h1>
+                {aside && <span className="type-body shrink-0 text-muted-foreground lg:hidden">{aside}</span>}
+                {actions && <div className="hidden shrink-0 gap-12 lg:flex">{actions}</div>}
+              </header>
+              {children}
+            </div>
+            {actions && <div className="flex flex-col gap-12 px-16 pt-12 pb-24 lg:hidden">{actions}</div>}
+          </div>
+          {panel && <aside className="hidden w-[378px] shrink-0 flex-col bg-card lg:flex">{panel}</aside>}
+        </main>
+      </div>
+    </div>
+  );
+}
+
+/** Figma "Navigation item" (6:271). */
+function RailItem({ to, label, icon, also }: { to: string; label: string; icon: ReactNode; also?: string }) {
+  const { pathname } = useLocation();
+  return (
+    <NavLink to={to} className="flex h-64 w-full flex-col items-center justify-center gap-2">
+      {({ isActive }) => {
+        const on = isActive || (also !== undefined && pathname.startsWith(also));
+        return (
+          <>
+            <span className={cn('shape flex h-32 w-48 items-center justify-center', on ? 'bg-primary text-primary-foreground' : 'text-muted-foreground')}>{icon}</span>
+            <span className={cn('type-label-small', on ? 'text-foreground' : 'text-muted-foreground')}>{label}</span>
+          </>
+        );
+      }}
+    </NavLink>
+  );
+}
+
+/** White rows with lines between them, as in the rights lists on 1.15 and 8.6. */
+export function CardList({ children, className, label }: { children: ReactNode; className?: string; label?: string }) {
+  return (
+    <ul aria-label={label} className={cn('shape flex w-full flex-col overflow-hidden bg-card [&>li+li]:border-t [&>li+li]:border-border', className)}>
+      {children}
+    </ul>
+  );
+}
+
+export function CardRow({ title, detail, end, onClick, className }: { title: ReactNode; detail?: ReactNode; end?: ReactNode; onClick?: () => void; className?: string }) {
+  const body = (
+    <>
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="type-strong break-words text-foreground">{title}</span>
+        {detail && <span className="type-small break-words text-muted-foreground">{detail}</span>}
+      </span>
+      {end}
+    </>
+  );
+  return (
+    <li className={className}>
+      {onClick ? (
+        <button type="button" onClick={onClick} className="flex min-h-row w-full items-center gap-12 px-16 py-12 text-left active:bg-muted">
+          {body}
+        </button>
+      ) : (
+        <div className="flex min-h-row w-full items-center gap-12 px-16 py-12">{body}</div>
+      )}
+    </li>
+  );
+}
+
+/** A section heading inside a screen, as "Roles" and "Sign-in" on 8.4. */
+export function SectionTitle({ children }: { children: ReactNode }) {
+  return <h2 className="type-card text-foreground">{children}</h2>;
+}
+
+/** The first letters of a name, for the square in a person row. */
+export function initialsOf(name: string | null, fallback = '?'): string {
+  if (!name) return fallback;
+  const parts = name.trim().split(/\s+/);
+  return ((parts[0]?.[0] ?? '') + (parts.length > 1 ? (parts[parts.length - 1]?.[0] ?? '') : '')).toUpperCase() || fallback;
+}

@@ -1,0 +1,8 @@
+<svg preserveAspectRatio="none" overflow="visible" style="display: block;" width="64" height="64" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g id="Logo mark">
+<rect width="64" height="64" rx="15" fill="#12352C"/>
+<path id="J" d="M46.7692 13.9487V30.359C46.7692 36.9231 42.6667 41.0256 36.5128 41.0256C31.1795 41.0256 27.8974 38.1538 27.0769 33.2308H34.8718C35.2821 34.0513 35.6923 34.4615 36.5128 34.4615C38.1538 34.4615 38.5641 33.2308 38.5641 30.359V13.9487H46.7692Z" fill="white"/>
+<path id="Plus" d="M17.4359 17.0256H22.7692V30.9744H17.4359V17.0256ZM13.1282 21.3333H17.4359V26.6667H13.1282V21.3333ZM22.7692 21.3333H27.0769V26.6667H22.7692V21.3333Z" fill="#F7B4C4"/>
+<path id="Line" d="M13.1282 45.9487H50.0513V52.1026H13.1282V45.9487Z" fill="white"/>
+</g>
+</svg>

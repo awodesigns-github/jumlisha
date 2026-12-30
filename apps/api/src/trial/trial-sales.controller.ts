@@ -1,5 +1,6 @@
 import { Body, ConflictException, Controller, HttpCode, Inject, Post, UnprocessableEntityException } from '@nestjs/common';
 import { Database } from '../database.js';
+import { Public } from '../auth/session.js';
 
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
@@ -23,6 +24,7 @@ function isSale(body: unknown): body is Sale {
 }
 
 /** Receives sales in the offline trial. It has no sign-in, so it must never run on a public server. */
+@Public()
 @Controller('trial/sales')
 export class TrialSalesController {
   private readonly businessId = process.env.TRIAL_BUSINESS_ID!;

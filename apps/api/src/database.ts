@@ -14,16 +14,28 @@ export class Database implements OnApplicationShutdown {
   }
 
   /**
-   * The only way to reach the data. Everything inside sees one business, and it is
+   * The only way to reach business data. Everything inside sees one business, and it is
    * forgotten when the transaction ends, so the next user of the connection starts with none.
    * `businessId` must come from a checked session, never from what a request claims.
    */
   async inBusiness<T>(businessId: string, work: (db: pg.PoolClient) => Promise<T>): Promise<T> {
+    return this.transaction(businessId, work);
+  }
+
+  /**
+   * A transaction that sees no business. Only for the narrow functions of migration 002 that run
+   * before a business is known: registering, signing in, sessions and invitations.
+   */
+  async outside<T>(work: (db: pg.PoolClient) => Promise<T>): Promise<T> {
+    return this.transaction(null, work);
+  }
+
+  private async transaction<T>(businessId: string | null, work: (db: pg.PoolClient) => Promise<T>): Promise<T> {
     const db = await this.pool.connect();
     let broken: Error | undefined;
     try {
       await db.query('begin');
-      await db.query(`select set_config('app.business_id', $1, true)`, [businessId]);
+      if (businessId !== null) await enterBusiness(db, businessId);
       const result = await work(db);
       await db.query('commit');
       return result;
@@ -45,4 +57,12 @@ export class Database implements OnApplicationShutdown {
   async onApplicationShutdown(): Promise<void> {
     await this.pool.end();
   }
+}
+
+/**
+ * Sets the business for the rest of the transaction. Only with an id the server made itself, read
+ * from a checked session, or read from the database by an invitation token. Never from a request.
+ */
+export async function enterBusiness(db: pg.PoolClient, businessId: string): Promise<void> {
+  await db.query(`select set_config('app.business_id', $1, true)`, [businessId]);
 }

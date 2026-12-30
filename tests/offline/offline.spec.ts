@@ -153,6 +153,9 @@ test('a refused sale is kept aside, and the rest still go', async ({ browser }) 
     await page.getByRole('button', { name: 'Sell' }).click();
     await expect(page.locator('body')).toHaveAttribute('data-last-number', number);
   }
+  // The three counts are read together after each round of sending. Saved can only grow, so once it
+  // shows 2, the Waiting 0 seen next is from a round that already includes sale 2.
+  await expect(page.getByLabel('Saved', { exact: true })).toHaveText('2');
   await expect(page.getByLabel('Refused', { exact: true })).toHaveText('1');
   await expect(page.getByLabel('Waiting', { exact: true })).toHaveText('0');
   expect((await admin.query(`select from trial_sale where till = '3' and number = 2`)).rowCount).toBe(1);

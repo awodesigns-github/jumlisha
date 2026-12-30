@@ -26,7 +26,7 @@ export default defineConfig({
     {
       command: 'node apps/api/dist/main.js',
       url: 'http://127.0.0.1:3300/api/health',
-      env: { OFFLINE_TRIAL: '1', TRIAL_BUSINESS_ID, PORT: '3300' },
+      env: { NODE_ENV: 'test', OFFLINE_TRIAL: '1', TRIAL_BUSINESS_ID, PORT: '3300' },
     },
     {
       command: 'npm run preview -w @jumlisha/web',
