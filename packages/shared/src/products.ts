@@ -86,6 +86,8 @@ export interface Product {
 }
 
 export interface ProductPage {
+  /** The business of the session that fetched it. The device saves the page only into that business's copy. */
+  businessId: string;
   products: Product[];
   /** Ids of products removed since the cursor. */
   removed: string[];

@@ -7,6 +7,7 @@ import { Notice } from '../ui/notice';
 import { AppScreen, AuthScreen, CardList, CardRow, initialsOf } from '../ui/screen';
 import { fill, useText } from '../ui/text';
 import { api } from './api';
+import { chooseProductCopy } from '../offline/products-copy';
 import { ErrorNotice, rolesText, useAction } from './parts';
 import { mayArrangeCategories } from './product-parts';
 import { useSession } from './session';
@@ -51,7 +52,10 @@ function ChooseBusiness({ me, onChosen }: { me: Me; onChosen?: () => void }) {
   const only = me.businesses.length === 1 && !onChosen ? me.businesses[0] : undefined;
 
   useEffect(() => {
-    if (only) void run(async () => setMe(await api.chooseBusiness({ businessId: only.id })));
+    if (only) void run(async () => {
+      chooseProductCopy(null);
+      setMe(await api.chooseBusiness({ businessId: only.id }));
+    });
     // Runs once for a single business.
   }, [only?.id]);
 
@@ -78,6 +82,7 @@ function ChooseBusiness({ me, onChosen }: { me: Me; onChosen?: () => void }) {
                 ? undefined
                 : () =>
                     void run(async () => {
+                      chooseProductCopy(null);
                       setMe(await api.chooseBusiness({ businessId: business.id }));
                       onChosen?.();
                     })
