@@ -38,7 +38,9 @@ export type ErrorCode =
   | 'invitation_expired'
   | 'not_allowed'
   | 'not_signed_in'
-  | 'invalid';
+  | 'invalid'
+  /** The server failed. Try again. */
+  | 'server_fault';
 
 export interface ApiError {
   code: ErrorCode;
@@ -68,7 +70,7 @@ export interface CodeCheck {
   code: string;
 }
 
-/** POST /api/register/finish → Me, and sets the session. Creates the business, one branch, till 1 and "Other". */
+/** POST /api/register/finish → Me, and sets the session. Creates the business, one branch and till 1. "Other" comes in phase 2. */
 export interface RegisterFinish extends CodeCheck {
   password: string;
   businessName: string;
@@ -113,6 +115,8 @@ export interface Me {
   person: { id: string; fullName: string; phone: string; email: string | null; language: Language };
   /** Every business the person belongs to and is active in. */
   businesses: { id: string; name: string; roles: Role[] }[];
+  /** Businesses where a manager or owner role waits for an owner to confirm it. */
+  waiting: { id: string; name: string; roles: Role[] }[];
   /** Null until one is chosen when there is more than one. */
   current: CurrentBusiness | null;
 }
@@ -157,6 +161,8 @@ export interface InvitationView {
 /** POST /api/invitations/:token/register → CodeSent. For a contact without an account. */
 export interface InvitationRegisterStart {
   fullName: string;
+  /** Needed when the invitation went to an email, so the code can be sent by SMS. */
+  phone?: string;
   language: Language;
 }
 

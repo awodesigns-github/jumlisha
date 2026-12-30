@@ -12,6 +12,7 @@ Joseph should confirm or change each one.
 4. **Passwords** use Argon2id through `@node-rs/argon2`, at least 10 characters, and a bundled list of common passwords is refused.
 5. **The rest of setup comes later.** A1's "one product" step comes in phase 2, and the practice sale in phase 3. Setup in phase 1 ends after the business name and kind.
 6. **Unlocking without internet comes in phase 3**, together with the till that it protects. Phase 1 locks after 5 idle minutes and unlocks with the password online.
+7. **Server limits, confirmed by Joseph on 30 December 2026.** At most 20 wrong passwords for each account and 100 for each network address in 15 minutes. At most 5 codes for each contact and 30 for each address in an hour. A session lasts 30 days. These are on top of the pause of 15 minutes after 5 wrong tries on one device.
 
 ## Tasks
 
