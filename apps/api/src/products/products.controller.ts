@@ -95,7 +95,7 @@ export class ProductsController {
       }
       const products = await loadProducts(db, page.map((row) => row.id), seeCost);
       // Removing products is not in phase 2, so nothing is ever removed.
-      return { products, removed: [], cursor, more };
+      return { businessId: business.id, products, removed: [], cursor, more };
     });
   }
 
@@ -130,7 +130,7 @@ export class ProductsController {
    */
   @Post('products')
   @HttpCode(200)
-  async add(@Body() body: unknown, @Session() session: Auth): Promise<Product> {
+  async add(@Body() body: unknown, @Session() session: Auth, @Address() address: string | null): Promise<Product> {
     const business = needRight(session, 'add_products');
     const seeCost = can(business.roles, 'see_cost');
     const input = check.object(body);
@@ -222,8 +222,8 @@ export class ProductsController {
             [one.id, one.variantId, one.name, one.contains, one.price, position, session.personId, session.deviceId],
           );
         }
-        for (const variant of variants) if (variant.barcode) await addBarcode(db, session, variant.barcode, variant.id, null);
-        for (const one of units) if (one.barcode) await addBarcode(db, session, one.barcode, one.variantId, one.id);
+        for (const variant of variants) if (variant.barcode) await addBarcode(db, session, variant.barcode, variant.id, null, address);
+        for (const one of units) if (one.barcode) await addBarcode(db, session, one.barcode, one.variantId, one.id, address);
         return loadProduct(db, id, seeCost);
       })
       .catch(uniqueRefusal);
@@ -278,22 +278,13 @@ export class ProductsController {
     const reason = optional(input.reason, nullable((value) => check.text(value, 200))) ?? null;
     if (cost !== undefined && !seeCost) throw fail('not_allowed');
     return this.database.inBusiness(business.id, async (db) => {
-      const { rows } = await db.query<{ product_id: string; price: number; cost: number | null }>(
-        'select product_id, price, cost from variant where id = $1 for update',
-        [id],
+      // The database changes the price and adds the price_change in one step (migration 009).
+      const { rows } = await db.query<{ product_id: string; changed: boolean }>(
+        'select * from variant_price_change($1, $2, $3, $4, $5, $6, $7)',
+        [id, price, cost ?? null, cost === undefined, reason, session.personId, session.deviceId],
       );
       const old = rows[0];
       if (!old) throw fail('not_found');
-      const newCost = cost === undefined ? old.cost : cost;
-      if (price !== old.price || newCost !== old.cost) {
-        await db.query('update variant set price = $2, cost = $3 where id = $1', [id, price, newCost]);
-        await db.query(
-          `insert into price_change (id, business_id, variant_id, old_price, new_price, old_cost, new_cost, reason, created_by, device_id)
-           values (gen_random_uuid(), current_business(), $1, $2, $3, $4, $5, $6, $7, $8)`,
-          [id, old.price, price, old.cost, newCost, reason, session.personId, session.deviceId],
-        );
-        await touchProduct(db, old.product_id);
-      }
       const product = await loadProduct(db, old.product_id, seeCost);
       return product.variants.find((variant) => variant.id === id)!;
     });
@@ -303,7 +294,7 @@ export class ProductsController {
 
   @Post('products/:id/barcodes')
   @HttpCode(200)
-  async addCode(@Param('id') param: string, @Body() body: unknown, @Session() session: Auth): Promise<Product> {
+  async addCode(@Param('id') param: string, @Body() body: unknown, @Session() session: Auth, @Address() address: string | null): Promise<Product> {
     const business = needRight(session, 'add_products');
     const id = check.uuid(param);
     const input = check.object(body);
@@ -318,18 +309,22 @@ export class ProductsController {
           const unit = await db.query('select from unit where id = $1 and variant_id = $2', [unitId, variantId]);
           if (!unit.rowCount) throw fail('not_found');
         }
-        await addBarcode(db, session, code, variantId, unitId);
+        await addBarcode(db, session, code, variantId, unitId, address);
         await touchProduct(db, id);
         return loadProduct(db, id, can(business.roles, 'see_cost'));
       })
       .catch(uniqueRefusal);
   }
 
-  /** A code the product does not have is already gone, so it answers the same. */
+  /**
+   * Manager and owner: taking a code away and giving it to a new product would change what the
+   * code sells for, so it needs the right to change prices. A code the product does not have is
+   * already gone, so it answers the same.
+   */
   @Delete('products/:id/barcodes/:code')
   @HttpCode(204)
   async removeCode(@Param('id') param: string, @Param('code') rawCode: string, @Session() session: Auth, @Address() address: string | null): Promise<void> {
-    const business = needRight(session, 'add_products');
+    const business = needRight(session, 'change_price');
     const id = check.uuid(param);
     const code = readBarcode(rawCode);
     if (!code) throw fail('barcode_invalid');

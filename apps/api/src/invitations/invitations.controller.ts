@@ -40,6 +40,10 @@ const tokenHash = (token: string): Buffer => {
   return sha256(token);
 };
 
+/** Invitations sent by one business in a day, and by one person in an hour, answered or not. */
+const INVITATIONS_PER_BUSINESS_DAY = 30;
+const INVITATIONS_PER_PERSON_HOUR = 10;
+
 @Controller('invitations')
 export class InvitationsController {
   constructor(
@@ -68,6 +72,17 @@ export class InvitationsController {
     const id = crypto.randomUUID();
     const expiresAt = new Date(Date.now() + INVITATION_HOURS * 3600 * 1000);
     const { businessName, language } = await this.database.inBusiness(business.id, async (db) => {
+      // Invitations from one business count one at a time, so a burst cannot pass the limits.
+      await db.query('select pg_advisory_xact_lock(72155, hashtext(current_business()::text))');
+      const { rows: sent } = await db.query<{ business_day: number; person_hour: number }>(
+        `select count(*) filter (where created_at > now() - interval '1 day')::integer as business_day,
+           count(*) filter (where sent_by = $1 and created_at > now() - interval '1 hour')::integer as person_hour
+         from invitation where created_at > now() - interval '1 day'`,
+        [session.personId],
+      );
+      if (sent[0]!.business_day >= INVITATIONS_PER_BUSINESS_DAY || sent[0]!.person_hour >= INVITATIONS_PER_PERSON_HOUR) {
+        throw fail('too_many_codes');
+      }
       const member = await db.query(
         `select from membership m join person p on p.id = m.person_id
          where m.status <> 'removed' and (p.phone = $1 or p.email = $1)`,

@@ -3,6 +3,7 @@ import { readBarcode } from '@jumlisha/shared';
 import type pg from 'pg';
 import { ApiException, fail } from '../common/errors.js';
 import type { Auth } from '../auth/session.js';
+import { audit } from '../people/me.js';
 
 // ---- Checking what a request sends ----
 
@@ -172,6 +173,7 @@ export async function addBarcode(
   code: string,
   variantId: string,
   unitId: string | null,
+  address: string | null,
 ): Promise<void> {
   for (let attempt = 0; attempt < 2; attempt++) {
     const added = await db.query(
@@ -180,7 +182,13 @@ export async function addBarcode(
        on conflict (business_id, code) do nothing`,
       [code, variantId, unitId, auth.personId, auth.deviceId],
     );
-    if (added.rowCount) return;
+    if (added.rowCount) {
+      await audit(db, {
+        action: 'barcode_added', personId: auth.personId, deviceId: auth.deviceId, address, targetId: variantId,
+        after: { code, variantId, unitId },
+      });
+      return;
+    }
     const { rows } = await db.query<{ variant_id: string; unit_id: string | null; product_id: string; name: string }>(
       `select b.variant_id, b.unit_id, v.product_id, p.name from barcode b
        join variant v on v.id = b.variant_id join product p on p.id = v.product_id

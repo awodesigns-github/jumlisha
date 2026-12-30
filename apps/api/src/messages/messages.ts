@@ -99,8 +99,9 @@ const TEXT = {
       text: `Your Jumlisha code is ${code}.\n\nIt works for 10 minutes. Do not share it with anyone. If you did not ask for it, you can ignore this email.`,
     }),
     invitation: (business: string, link: string): Message => ({
-      subject: `${business} invites you to Jumlisha`,
-      text: `${business} invites you to Jumlisha.\n\nOpen this link within 24 hours:\n${link}\n\nIf you do not know this business, you can ignore this email.`,
+      // The subject carries no text chosen by the sender, and never a link.
+      subject: 'You are invited to Jumlisha',
+      text: `"${business}" invites you to Jumlisha.\n\nOpen this link within 24 hours:\n${link}\n\nIf you do not know this business, you can ignore this email.`,
     }),
   },
   // Needs a native speaker's check.
@@ -110,8 +111,8 @@ const TEXT = {
       text: `Namba yako ya kuthibitisha ya Jumlisha ni ${code}.\n\nInatumika kwa dakika 10. Usimpe mtu yeyote. Kama hukuiomba, puuza barua pepe hii.`,
     }),
     invitation: (business: string, link: string): Message => ({
-      subject: `${business} anakualika kwenye Jumlisha`,
-      text: `${business} anakualika kwenye Jumlisha.\n\nFungua kiungo hiki ndani ya saa 24:\n${link}\n\nKama huifahamu biashara hii, puuza barua pepe hii.`,
+      subject: 'Umealikwa kwenye Jumlisha',
+      text: `"${business}" anakualika kwenye Jumlisha.\n\nFungua kiungo hiki ndani ya saa 24:\n${link}\n\nKama huifahamu biashara hii, puuza barua pepe hii.`,
     }),
   },
 } satisfies Record<Language, unknown>;
