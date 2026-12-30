@@ -1,24 +1,11 @@
 import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Post, Put } from '@nestjs/common';
-import type { Category, Role } from '@jumlisha/shared';
+import type { Category } from '@jumlisha/shared';
 import { Database } from '../database.js';
 import { fail } from '../common/errors.js';
 import * as check from '../common/validate.js';
 import { Address, type Auth, Session, inBusiness, needRight } from '../auth/session.js';
 import { audit } from '../people/me.js';
 import { loadCategories, optional, uniqueRefusal, whole } from './products.js';
-
-/**
- * Changing and deleting categories is for the stock keeper, manager and owner. An onboarding
- * helper may add one (it is part of adding products), but not change or delete one.
- * rules.md names no right for this, so it is kept here until the Lead adds one to rights.ts.
- */
-const CHANGE_CATEGORIES: readonly Role[] = ['stock_keeper', 'manager', 'owner'];
-
-function needCategoryChange(session: Auth | undefined): ReturnType<typeof inBusiness> {
-  const business = inBusiness(session);
-  if (!business.roles.some((role) => CHANGE_CATEGORIES.includes(role))) throw fail('not_allowed');
-  return business;
-}
 
 const NAME_MAX = 60;
 
@@ -64,7 +51,7 @@ export class CategoriesController {
    */
   @Put(':id')
   async change(@Param('id') param: string, @Body() body: unknown, @Session() session: Auth, @Address() address: string | null): Promise<Category> {
-    const business = needCategoryChange(session);
+    const business = needRight(session, 'change_categories');
     const id = check.uuid(param);
     const input = check.object(body);
     const name = optional(input.name, (value) => check.text(value, NAME_MAX));
@@ -104,7 +91,7 @@ export class CategoriesController {
   @Delete(':id')
   @HttpCode(204)
   async remove(@Param('id') param: string, @Session() session: Auth, @Address() address: string | null): Promise<void> {
-    const business = needCategoryChange(session);
+    const business = needRight(session, 'change_categories');
     const id = check.uuid(param);
     await this.database.inBusiness(business.id, async (db) => {
       const { rows } = await db.query<{ name: string; is_default: boolean }>(

@@ -22,7 +22,10 @@ const PAGE_SIZE = 500;
  */
 const SETTLE_SECONDS = 10;
 const START_CURSOR = '0_00000000-0000-0000-0000-000000000000';
-const CURSOR = /^(\d{1,20})_([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
+/** Microseconds since 1970, then the last product id. */
+const CURSOR = /^(0|[1-9]\d{0,16})_([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
+/** The year 3000 in microseconds: any cursor past it was never given out. */
+const CURSOR_MAX = 32_503_680_000_000_000n;
 
 interface NewVariant {
   id: string;
@@ -71,7 +74,7 @@ export class ProductsController {
     const start = since === undefined || since === '' ? START_CURSOR : since;
     if (typeof start !== 'string') throw fail('invalid');
     const match = CURSOR.exec(start);
-    if (!match) throw fail('invalid');
+    if (!match || BigInt(match[1]!) > CURSOR_MAX) throw fail('invalid');
     const [, micros, lastId] = match as unknown as [string, string, string];
     return this.database.inBusiness(business.id, async (db) => {
       const { rows } = await db.query<{ id: string; at: string; settled: string }>(
