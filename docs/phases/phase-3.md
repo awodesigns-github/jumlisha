@@ -36,3 +36,13 @@ Journeys D1 and D2, the practice sale of A1, and the follow-ups to phase 2 that 
 ## Finished when
 
 Every remaining Stage 1 test in `tests.md` passes, including the offline trial again with real sales, lines, payments and stock movements.
+
+## Decided while building the server
+
+- A sale made offline by someone whose selling role was removed since is still taken, saved and flagged for the owner, but only if the audit trail shows the role was removed after the device signed in, and the device was not removed. Anyone else without the right to sell is refused.
+- A manager cannot approve their own sale; an owner can. Approvals given offline are saved and flagged.
+- A price the server does not know is flagged. If it is lower, the difference counts towards the cashier's discount limit.
+- Every product gets stock movements, but "Check shelf" is set only for counted products. A sale updates the product's change time, so other tills fetch the new stock.
+- `cost_at_sale` is the variant's cost per piece, kilogram or litre.
+- A retired variant's barcode stops finding it but stays taken. A changed unit size needs the right to change prices.
+- Production needs `APPROVAL_SECRET` (at least 32 characters) or the server refuses to start.
