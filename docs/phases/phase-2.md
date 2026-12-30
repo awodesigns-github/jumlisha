@@ -45,3 +45,4 @@ Journeys E1, E2 and E3, and the "one product" step of A1. Written by the Lead on
 - **No Figma screen** exists for the product list, the product page, a price change or reordering categories. They were built from the stock screens and the existing parts.
 - **Only one kind of option** per product, such as size.
 - **A helper's new product gets a real price.** The rules say a helper only suggests prices. This is settled in phase 4 with the shelf check (B1) and accepting prices (A3): a product a helper adds will wait as `needs_price` until the owner accepts it.
+- **The app goes to sign-in when it is reloaded without internet,** because it asks the server who is signed in. Opening without internet must show the till from the device. This is fixed in phase 3, together with unlocking without internet (phase 1, decision 6).
