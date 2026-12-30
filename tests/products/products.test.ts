@@ -119,12 +119,15 @@ describe('the same POST twice', () => {
     expect(counts.rows[0]).toEqual({ products: 1, variants: 1, units: 1, barcodes: 2 });
   });
 
-  test('at the same moment, five times, adds it once', async () => {
-    const body = { id: randomUUID(), name: 'Test Chumvi', price: 800, barcode: ean13() };
-    const answers = await Promise.all(Array.from({ length: 5 }, () => owner.client.post<Product>('/products', body)));
-    expect(answers.map((answer) => answer.status)).toEqual([200, 200, 200, 200, 200]);
-    expect(new Set(answers.map((answer) => JSON.stringify(answer.body))).size).toBe(1);
-    expect((await admin.query('select from variant where product_id = $1', [body.id])).rowCount).toBe(1);
+  test('at the same moment, five times, adds it once and answers each with success (20 rounds)', async () => {
+    // A device that sends again while the first send is still on its way must not be refused.
+    for (let round = 1; round <= 20; round += 1) {
+      const body = { id: randomUUID(), name: 'Test Chumvi', price: 800, barcode: ean13() };
+      const answers = await Promise.all(Array.from({ length: 5 }, () => owner.client.post<Product>('/products', body)));
+      expect({ round, statuses: answers.map((answer) => answer.status) }).toEqual({ round, statuses: [200, 200, 200, 200, 200] });
+      expect(new Set(answers.map((answer) => JSON.stringify(answer.body))).size).toBe(1);
+      expect((await admin.query('select from variant where product_id = $1', [body.id])).rowCount).toBe(1);
+    }
   });
 
   test('with other content changes nothing', async () => {

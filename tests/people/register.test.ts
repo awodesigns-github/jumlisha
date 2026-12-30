@@ -139,6 +139,30 @@ describe('what registering needs', () => {
   });
 });
 
+describe('an email', () => {
+  const NOT_PLAIN = [
+    '"x"<a@b.test>', 'x <a@b.test>', '<a@b.test>', 'a@b.test,', 'a@b.test, c@d.test', 'x;a@b.test', 'a@b.test;c@d.test',
+    'a @b.test', 'a@b .test', 'a@b.test c@d.test', 'a\n@b.test', 'a@b.test\r\nBcc: c@d.test', '"a"@b.test', 'a@@b.test',
+    'a@b', '@b.test', 'a@', `${'a'.repeat(65)}@b.test`,
+  ];
+
+  test.each(NOT_PLAIN)('%j is refused when registering', async (email) => {
+    expectRefused(await new Client().post('/register/start', { fullName: 'Test Barua', email, language: 'en' }), 400, 'invalid');
+  });
+
+  test.each(NOT_PLAIN)('%j is refused as an invitation contact', async (contact) => {
+    const owner = await registerOwner();
+    expectRefused(await owner.client.post('/invitations', { contact, roles: ['cashier'] }), 400, 'invalid');
+  });
+
+  test('a plain address with spaces around it, or in capitals, is the same address', async () => {
+    const owner = await registerOwner();
+    for (const email of [` ${owner.email} `, owner.email.toUpperCase()]) {
+      expectRefused(await new Client().post('/register/start', { fullName: 'Test Again', email, language: 'en' }), 409, 'email_in_use');
+    }
+  });
+});
+
 describe('an email or a phone with an account', () => {
   test('the email cannot register again, in any case', async () => {
     const owner = await registerOwner();

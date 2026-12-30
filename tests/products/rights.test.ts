@@ -36,7 +36,8 @@ const ACTIONS: [string, Right, (c: Client, f: Fixture) => ReturnType<Client['cal
   ['POST /products', 'add_products', (c) => c.post('/products', { id: randomUUID(), name: 'Test Haki', price: 100 })],
   ['PUT /products/:id', 'add_products', (c, f) => c.put(`/products/${f.product.id}`, { name: 'Test Jina Haki' })],
   ['POST /products/:id/barcodes', 'add_products', (c, f) => c.post(`/products/${f.product.id}/barcodes`, { code: ean13(), variantId: f.product.variants[0]!.id })],
-  ['DELETE /products/:id/barcodes/:code', 'add_products', (c, f) => c.call('DELETE', `/products/${f.product.id}/barcodes/${f.code}`)],
+  // Removing a code and giving it to a new product would change what it sells for.
+  ['DELETE /products/:id/barcodes/:code', 'change_price', (c, f) => c.call('DELETE', `/products/${f.product.id}/barcodes/${f.code}`)],
   ['PUT /categories/:id', 'change_categories', (c, f) => c.put(`/categories/${f.category.id}`, { name: `Test Jipya ${randomUUID().slice(0, 6)}` })],
   ['PUT /categories/:id position', 'change_categories', (c, f) => c.put(`/categories/${f.category.id}`, { position: 0 })],
   ['DELETE /categories/:id', 'change_categories', (c, f) => c.call('DELETE', `/categories/${f.category.id}`)],

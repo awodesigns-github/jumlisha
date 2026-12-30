@@ -1,0 +1,43 @@
+import type pg from 'pg';
+
+/** What a test made, so it can be taken away again. */
+export interface Made {
+  people: Set<string>;
+  businesses: Set<string>;
+  contacts: Set<string>;
+  addresses: Set<string>;
+}
+
+/**
+ * Deletes every row of these people, businesses, contacts and network addresses, with the admin
+ * database user. Used by the Vitest helpers and by the Playwright tests, so it imports no runner.
+ */
+export async function removeMade(admin: pg.Pool, made: Made): Promise<void> {
+  const people = [...made.people];
+  const businesses = [...made.businesses];
+  const contacts = [...made.contacts];
+  const accounts = [...people.map((id) => `p:${id}`), ...contacts.map((contact) => `l:${contact}`)];
+  const steps: [string, unknown[]][] = [
+    ['delete from audit_event where business_id = any($1) or created_by = any($2)', [businesses, people]],
+    ['delete from session where person_id = any($2) or business_id = any($1)', [businesses, people]],
+    ['delete from person_device where person_id = any($1)', [people]],
+    ['delete from device where business_id = any($1)', [businesses]],
+    ['delete from invitation where business_id = any($1) or sent_by = any($2) or used_by = any($2)', [businesses, people]],
+    ['delete from role_setting where business_id = any($1)', [businesses]],
+    ['delete from till where business_id = any($1)', [businesses]],
+    ['delete from branch where business_id = any($1)', [businesses]],
+    ['delete from membership where business_id = any($1) or person_id = any($2)', [businesses, people]],
+    ['delete from barcode where business_id = any($1)', [businesses]],
+    ['delete from unit where business_id = any($1)', [businesses]],
+    ['delete from price_change where business_id = any($1)', [businesses]],
+    ['delete from variant where business_id = any($1)', [businesses]],
+    ['delete from product where business_id = any($1)', [businesses]],
+    ['delete from category where business_id = any($1)', [businesses]],
+    ['delete from sign_in_code where sent_to = any($1) or address <<= any($2::inet[])', [contacts, [...made.addresses]]],
+    ['delete from sign_in_try where account = any($1) or address <<= any($2::inet[])', [accounts, [...made.addresses]]],
+    ['delete from person where id = any($1)', [people]],
+    ['delete from business where id = any($1)', [businesses]],
+  ];
+  for (const [sql, values] of steps) await admin.query(sql, values);
+  for (const set of Object.values(made)) set.clear();
+}

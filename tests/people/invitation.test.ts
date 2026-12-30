@@ -1,7 +1,7 @@
 import { INVITATION_HOURS, type InvitationView, type Me, type Member } from '@jumlisha/shared';
-import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+import { afterAll, beforeEach, describe, expect, test } from 'vitest';
 import {
-  Client, type Person, addStaff, admin, cleanUp, expectRefused, invite, lastCode, lastMessage, membershipStatus, randomEmail, randomPhone,
+  Client, type Person, addManager, addStaff, admin, cleanUp, expectRefused, invite, lastCode, lastMessage, membershipStatus, randomEmail, randomPhone,
   registerByInvitation, registerOwner, remember, signIn, strongPassword,
 } from './helpers.js';
 
@@ -11,7 +11,8 @@ import {
 let owner: Person;
 let cashier: Person;
 
-beforeAll(async () => {
+// A business of its own for each test: one person may send only 10 invitations an hour.
+beforeEach(async () => {
   owner = await registerOwner();
   cashier = await addStaff(owner, ['cashier']);
 });
@@ -145,6 +146,76 @@ describe('invitations go by email', () => {
     expect((await lastMessage(sent.contact)).to).toBe(sent.contact);
     expect((await lastMessage(sent.contact.toUpperCase())).to).toBe(sent.contact);
     await expect(lastMessage(randomEmail())).rejects.toThrow(/No message/);
+  });
+});
+
+describe('the limits on invitations', () => {
+  /** Old invitations of a business, put straight into the database to fill a limit quickly. */
+  async function sentBefore(person: Person, count: number, ago: string) {
+    await admin.query(
+      `insert into invitation (id, business_id, contact, roles, token_hash, expires_at, sent_by, created_at)
+       select gen_random_uuid(), $1, 'test-old-' || n || '-' || gen_random_uuid() || '@example.test', array['cashier'],
+              decode(md5(random()::text) || md5(random()::text), 'hex'), now() + interval '1 hour', $2, now() - $3::interval
+       from generate_series(1, $4) n`,
+      [person.me.current!.id, person.me.person.id, ago, count],
+    );
+  }
+
+  test('one person sends at most 10 an hour, and another person in the business still may', async () => {
+    const boss = await registerOwner();
+    const manager = await addManager(boss);
+    // addManager sent one already.
+    for (let i = 2; i <= 10; i += 1) await invite(boss.client, ['cashier']);
+    const contact = randomEmail();
+    expectRefused(await boss.client.post('/invitations', { contact, roles: ['cashier'] }), 429, 'too_many_codes');
+    expect((await admin.query('select from invitation where contact = $1', [contact])).rowCount).toBe(0);
+    await expect(lastMessage(contact)).rejects.toThrow(/No message/);
+    await invite(manager.client, ['cashier']);
+  });
+
+  test('ten at the same moment from one person pass, the rest are refused', async () => {
+    const boss = await registerOwner();
+    const answers = await Promise.all(Array.from({ length: 15 }, () => boss.client.post('/invitations', { contact: randomEmail(), roles: ['cashier'] })));
+    expect(answers.filter((answer) => answer.status === 200)).toHaveLength(10);
+    expect(answers.filter((answer) => answer.status === 429)).toHaveLength(5);
+  });
+
+  test('one business sends at most 30 a day, from anyone', async () => {
+    const boss = await registerOwner();
+    // 29 sent two hours ago: inside the day, outside the hour.
+    await sentBefore(boss, 29, '2 hours');
+    await invite(boss.client, ['cashier']);
+    expectRefused(await boss.client.post('/invitations', { contact: randomEmail(), roles: ['cashier'] }), 429, 'too_many_codes');
+  });
+
+  test('invitations older than a day do not count', async () => {
+    const boss = await registerOwner();
+    await sentBefore(boss, 40, '25 hours');
+    await invite(boss.client, ['cashier']);
+  });
+
+  test("another business's invitations do not count", async () => {
+    const busy = await registerOwner();
+    await sentBefore(busy, 30, '2 hours');
+    const quiet = await registerOwner();
+    await invite(quiet.client, ['cashier']);
+  });
+});
+
+describe('the invitation email', () => {
+  test('has a fixed subject with no business name and no link', async () => {
+    const shop = await registerOwner('Test Duka la Siri');
+    const manager = await addManager(shop);
+    const english = await invite(shop.client, ['cashier']);
+    const swahili = await invite(manager.client, ['cashier']);
+    expect((await lastMessage(english.contact)).subject).toBe('You are invited to Jumlisha');
+    expect((await lastMessage(swahili.contact)).subject).toBe('Umealikwa kwenye Jumlisha');
+    for (const sent of [english, swahili]) {
+      const { subject, text } = await lastMessage(sent.contact);
+      expect(subject).not.toContain('Test Duka la Siri');
+      expect(subject).not.toMatch(/https?:|\/invite\//);
+      expect(text).toContain(`/invite/${sent.token}`);
+    }
   });
 });
 

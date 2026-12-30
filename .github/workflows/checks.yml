@@ -54,3 +54,4 @@ jobs:
         env:
           WEBKIT: '1'
         run: npm run test:trials
+      - run: npm run test:journeys
