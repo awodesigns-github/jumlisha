@@ -35,3 +35,12 @@ Journeys E1, E2 and E3, and the "one product" step of A1. Written by the Lead on
 2. **Nobody is kept without a role.** Taking away a person's last role removes them from the business. The screen says so first.
 3. **The code boxes' corner** is the token `--radius-code` (16px).
 4. **Codes and invitation links go by email in the MVP.** SMS comes later. An email is required to register and a phone is optional. Invitations go to an email. Messages go through one sender with an email channel (SMTP, set with `SMTP_URL` and `MAIL_FROM`) and room for an SMS channel later. Without `SMTP_URL`, development and tests use the outbox, and production refuses to send. Test emails go only to the address in `TEST_EMAIL` in the local `.env`, never to a real customer.
+
+## Left for later, found while building the screens
+
+- **Opening stock** ("How many now" in Figma) needs stock movements, so it comes with E4 in phase 4.
+- **Our own labels** ("Make one for me") need printing, so they wait for the printer trial.
+- **Weighed items** are priced per kilogram or litre. Figma also shows gram and metre; the stored units are piece, gram and millilitre, so metre is not possible.
+- **Options and units cannot be changed after a product is saved.** `ProductChange` has no way to yet. To settle with Joseph.
+- **No Figma screen** exists for the product list, the product page, a price change or reordering categories. They were built from the stock screens and the existing parts.
+- **Only one kind of option** per product, such as size.
