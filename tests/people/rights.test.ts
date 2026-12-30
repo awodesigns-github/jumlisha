@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { type Me, type Member, type RoleSetting } from '@jumlisha/shared';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import {
-  Client, type Person, addManager, addStaff, admin, cleanUp, expectRefused, invite, membershipStatus, randomPhone, registerOwner,
+  Client, type Person, addManager, addStaff, admin, cleanUp, expectRefused, invite, membershipStatus, randomEmail, registerOwner,
 } from './helpers.js';
 
 // docs/rules.md, "Invite people, attach roles": no for cashier and stock keeper, cashier and
@@ -33,8 +33,8 @@ function everyPeopleAction() {
     ['GET /people', (c: Client) => c.get('/people')],
     ['GET /roles', (c: Client) => c.get('/roles')],
     ['PUT /roles/cashier', (c: Client) => c.put('/roles/cashier', { discountLimitPercent: 50 })],
-    ['POST /invitations cashier', (c: Client) => c.post('/invitations', { contact: randomPhone(), roles: ['cashier'] })],
-    ['POST /invitations stock keeper', (c: Client) => c.post('/invitations', { contact: randomPhone(), roles: ['stock_keeper'] })],
+    ['POST /invitations cashier', (c: Client) => c.post('/invitations', { contact: randomEmail(), roles: ['cashier'] })],
+    ['POST /invitations stock keeper', (c: Client) => c.post('/invitations', { contact: randomEmail(), roles: ['stock_keeper'] })],
     ['PUT /people/:id/roles add', (c: Client) => c.put(`/people/${stockKeeper.membershipId}/roles`, { roles: ['stock_keeper', 'cashier'] })],
     ['PUT /people/:id/roles remove', (c: Client) => c.put(`/people/${stockKeeper.membershipId}/roles`, { roles: [] })],
     ['POST /people/:id/confirm', (c: Client) => c.post(`/people/${waitingManager.membershipId}/confirm`, { password: owner.password })],
@@ -92,7 +92,7 @@ describe('a manager', () => {
     [['onboarding_helper']],
   ])('may not invite %j', async (roles) => {
     const endsAt = roles.includes('onboarding_helper') ? new Date(Date.now() + 86_400_000).toISOString() : undefined;
-    expectRefused(await manager.client.post('/invitations', { contact: randomPhone(), roles, endsAt }), 403, 'not_allowed');
+    expectRefused(await manager.client.post('/invitations', { contact: randomEmail(), roles, endsAt }), 403, 'not_allowed');
   });
 
   test('may attach and detach cashier and stock keeper', async () => {
@@ -144,8 +144,8 @@ describe('an owner', () => {
   test('may invite any role, and a helper only with an end time', async () => {
     await invite(owner.client, ['manager']);
     await invite(owner.client, ['owner']);
-    expectRefused(await owner.client.post('/invitations', { contact: randomPhone(), roles: ['onboarding_helper'] }), 400, 'invalid');
-    expectRefused(await owner.client.post('/invitations', { contact: randomPhone(), roles: ['cashier'], endsAt: new Date(Date.now() + 86_400_000).toISOString() }), 400, 'invalid');
+    expectRefused(await owner.client.post('/invitations', { contact: randomEmail(), roles: ['onboarding_helper'] }), 400, 'invalid');
+    expectRefused(await owner.client.post('/invitations', { contact: randomEmail(), roles: ['cashier'], endsAt: new Date(Date.now() + 86_400_000).toISOString() }), 400, 'invalid');
   });
 
   test('the last owner cannot be removed', async () => {

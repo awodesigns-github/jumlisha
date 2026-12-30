@@ -4,6 +4,11 @@
  */
 import type {
   ApiError,
+  BarcodeFound,
+  BarcodeNew,
+  Category,
+  CategoryChange,
+  CategoryNew,
   ChooseBusiness,
   CodeCheck,
   CodeSent,
@@ -16,6 +21,11 @@ import type {
   InvitationView,
   Me,
   Member,
+  PriceChange,
+  Product,
+  ProductChange,
+  ProductNew,
+  ProductPage,
   RegisterFinish,
   RegisterStart,
   Role,
@@ -25,12 +35,14 @@ import type {
   SignInCode,
   SignInResult,
   Unlock,
+  Variant,
 } from '@jumlisha/shared';
 import type { ShownError } from '../ui/text';
 
 const ERROR_CODES: readonly ErrorCode[] = [
-  'wrong_sign_in', 'paused', 'wrong_code', 'code_expired', 'too_many_codes', 'weak_password', 'phone_in_use',
+  'wrong_sign_in', 'paused', 'wrong_code', 'code_expired', 'too_many_codes', 'weak_password', 'phone_in_use', 'email_in_use',
   'invitation_used', 'invitation_expired', 'not_allowed', 'not_signed_in', 'invalid', 'server_fault',
+  'barcode_invalid', 'barcode_in_use', 'category_name_in_use', 'default_category', 'not_found',
 ];
 
 /** Thrown for every refusal. `code` picks the text to show. */
@@ -39,12 +51,15 @@ export class ApiFailure extends Error {
     readonly code: ShownError,
     readonly status: number,
     readonly retryAt?: string,
+    /** For barcode_in_use: the product that has the code. */
+    readonly productId?: string,
+    readonly productName?: string,
   ) {
     super(code);
   }
 }
 
-async function call<T>(method: 'GET' | 'POST' | 'PUT', path: string, body?: unknown): Promise<T> {
+async function call<T>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown): Promise<T> {
   let response: Response;
   try {
     response = await fetch(`/api${path}`, {
@@ -66,7 +81,7 @@ async function call<T>(method: 'GET' | 'POST' | 'PUT', path: string, body?: unkn
   }
   const code: ShownError =
     error.code && ERROR_CODES.includes(error.code) ? error.code : response.status === 401 ? 'not_signed_in' : response.status === 403 ? 'not_allowed' : 'unknown';
-  throw new ApiFailure(code, response.status, error.retryAt);
+  throw new ApiFailure(code, response.status, error.retryAt, error.productId, error.productName);
 }
 
 const token = (value: string) => encodeURIComponent(value);
@@ -95,6 +110,21 @@ export const api = {
   confirmMember: (id: string, body: ConfirmMember) => call<Member>('POST', `/people/${token(id)}/confirm`, body),
   roles: () => call<RoleSetting[]>('GET', '/roles'),
   changeRole: (setting: RoleSetting) => call<RoleSetting>('PUT', `/roles/${token(setting.role)}`, setting),
+  // E3
+  categories: () => call<Category[]>('GET', '/categories'),
+  addCategory: (body: CategoryNew) => call<Category>('POST', '/categories', body),
+  changeCategory: (id: string, body: CategoryChange) => call<Category>('PUT', `/categories/${token(id)}`, body),
+  deleteCategory: (id: string) => call<void>('DELETE', `/categories/${token(id)}`),
+  // E1
+  productPage: (since?: string) => call<ProductPage>('GET', since ? `/products?since=${token(since)}` : '/products'),
+  product: (id: string) => call<Product>('GET', `/products/${token(id)}`),
+  addProduct: (body: ProductNew) => call<Product>('POST', '/products', body),
+  changeProduct: (id: string, body: ProductChange) => call<Product>('PUT', `/products/${token(id)}`, body),
+  changePrice: (variantId: string, body: PriceChange) => call<Variant>('POST', `/variants/${token(variantId)}/price`, body),
+  // E2
+  addBarcode: (productId: string, body: BarcodeNew) => call<Product>('POST', `/products/${token(productId)}/barcodes`, body),
+  removeBarcode: (productId: string, code: string) => call<void>('DELETE', `/products/${token(productId)}/barcodes/${token(code)}`),
+  barcode: (code: string) => call<BarcodeFound>('GET', `/barcodes/${token(code)}`),
 };
 
 /** The device id, made once and kept in this browser. */

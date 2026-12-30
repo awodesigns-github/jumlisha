@@ -5,7 +5,7 @@ import {
 import type pg from 'pg';
 import { Database } from '../database.js';
 import { ApiException, fail } from '../common/errors.js';
-import { SMS_SENDER, type SmsSender, smsText } from '../sms/sms.js';
+import { MessageSender, hideContact, messageText } from '../messages/messages.js';
 import { codeHash, newCode, passwordMatches } from './secrets.js';
 
 /** Wrong tries for one account on all devices, and from one network address, in the window. */
@@ -23,7 +23,7 @@ export type CodePurpose = 'register' | 'new_device' | 'invitation';
 export class AuthService {
   constructor(
     @Inject(Database) private readonly database: Database,
-    @Inject(SMS_SENDER) private readonly sms: SmsSender,
+    @Inject(MessageSender) private readonly messages: MessageSender,
   ) {}
 
   /**
@@ -47,8 +47,8 @@ export class AuthService {
 
   /**
    * Counts one request for a code, to a contact from an address, or refuses with too_many_codes.
-   * A null side is not counted: registering counts the address before saying whether a phone is
-   * in use, so that answer is limited, and counts the phone only when a code is really sent.
+   * A null side is not counted: registering counts the address before saying whether a phone or
+   * email is in use, so that answer is limited, and counts the email only when a code is really sent.
    */
   async allowCode(to: string | null, address: string | null): Promise<void> {
     const { rows } = await this.database.outside((db) =>
@@ -72,8 +72,8 @@ export class AuthService {
         challengeId, purpose, to, codeHash(challengeId, code), JSON.stringify(payload), CODE_MINUTES, address,
       ]),
     );
-    await this.sms.send(to, smsText(language).code(code));
-    return { challengeId, phoneEnd: to.includes('@') ? '' : to.slice(-3) };
+    await this.messages.send(to, messageText(language).code(code));
+    return { challengeId, sentTo: hideContact(to) };
   }
 
   /**

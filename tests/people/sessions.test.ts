@@ -32,10 +32,10 @@ describe('role removed', () => {
     const second = cashier.client.sameDevice();
     // A second device, signed in with the SMS code.
     const other = new Client();
-    const started = await signIn(other, cashier.phone, cashier.password);
+    const started = await signIn(other, cashier.email, cashier.password);
     const { challengeId } = started.body as Extract<SignInResult, { status: 'needs_code' }>;
-    expect((await other.post('/sign-in/code', { challengeId, code: await lastCode(cashier.phone) })).status).toBe(200);
-    expect((await signIn(second, cashier.phone, cashier.password)).status).toBe(200);
+    expect((await other.post('/sign-in/code', { challengeId, code: await lastCode(cashier.email) })).status).toBe(200);
+    expect((await signIn(second, cashier.phone!, cashier.password)).status).toBe(200);
     for (const device of [cashier.client, second, other]) {
       expect((await device.get<Me>('/me')).body.current?.id).toBe(owner.me.current!.id);
     }
@@ -47,7 +47,7 @@ describe('role removed', () => {
       expectRefused(await device.post('/business', { businessId: owner.me.current!.id }), 403, 'not_allowed');
     }
     // Signing in again does not bring the business back.
-    const again = await signIn(cashier.client.sameDevice(), cashier.phone, cashier.password);
+    const again = await signIn(cashier.client.sameDevice(), cashier.email, cashier.password);
     expect((again.body as Extract<SignInResult, { status: 'signed_in' }>).me.current).toBeNull();
   });
 
@@ -97,7 +97,7 @@ describe('sign-out', () => {
     const oldCookie = person.client.cookie!;
     // Another device of the same person keeps working.
     const other = person.client.sameDevice();
-    expect((await signIn(other, person.phone, person.password)).status).toBe(200);
+    expect((await signIn(other, person.email, person.password)).status).toBe(200);
 
     const out = await person.client.post('/sign-out');
     expect(out.status).toBe(204);
@@ -123,7 +123,7 @@ describe('the session cookie', () => {
     const response = await fetch(`${baseUrl()}/api/sign-in`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-forwarded-for': person.client.address },
-      body: JSON.stringify({ login: person.phone, password: person.password, deviceId: person.client.deviceId }),
+      body: JSON.stringify({ login: person.email, password: person.password, deviceId: person.client.deviceId }),
     });
     const line = response.headers.getSetCookie().find((one) => one.startsWith('jumlisha_session='))!;
     expect(line).toMatch(/HttpOnly/i);

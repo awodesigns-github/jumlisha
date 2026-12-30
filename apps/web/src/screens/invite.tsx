@@ -11,7 +11,7 @@ import { api, asFailure, deviceId, type ApiFailure } from './api';
 import { CodeStep, ErrorNotice, PasswordStep, rightsOf, rolesText, useAction } from './parts';
 import { useSession } from './session';
 
-type Step = { name: 'intro' } | { name: 'details' } | { name: 'code'; challengeId: string; phoneEnd: string } | { name: 'password'; challengeId: string; code: string };
+type Step = { name: 'intro' } | { name: 'details' } | { name: 'code'; challengeId: string; sentTo: string } | { name: 'password'; challengeId: string; code: string };
 
 /**
  * C1: screens 1.15 to 1.18. Seen before sign-in, so it names the business and the roles, never a person.
@@ -130,14 +130,14 @@ export function InviteScreen() {
     return (
       <CodeStep
         title={t.register.checkTitle}
-        intro={fill(t.code.sentTo, { end: step.phoneEnd })}
+        intro={fill(t.code.sentTo, { to: step.sentTo })}
         onCheck={async (code) => {
           await api.checkCode({ challengeId: step.challengeId, code });
           setStep({ name: 'password', challengeId: step.challengeId, code });
         }}
         onResend={async () => {
           const sent = await start();
-          setStep({ name: 'code', challengeId: sent.challengeId, phoneEnd: sent.phoneEnd });
+          setStep({ name: 'code', challengeId: sent.challengeId, sentTo: sent.sentTo });
         }}
         onBack={() => setStep({ name: 'details' })}
         backLabel={t.common.back}
@@ -164,7 +164,7 @@ export function InviteScreen() {
       if (!fullName.trim() || phoneWrong || busy) return;
       void run(async () => {
         const sent = await start();
-        setStep({ name: 'code', challengeId: sent.challengeId, phoneEnd: sent.phoneEnd });
+        setStep({ name: 'code', challengeId: sent.challengeId, sentTo: sent.sentTo });
       });
     };
     return (

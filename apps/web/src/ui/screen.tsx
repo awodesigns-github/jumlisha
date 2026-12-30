@@ -1,4 +1,4 @@
-import { ArrowLeft, Users } from 'lucide-react';
+import { ArrowLeft, ChevronRight, Package, Users } from 'lucide-react';
 import type { FormEvent, ReactNode } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router';
 import { LogoMark, LogoMobile, Logo, PanelLogo, PatternBand } from './brand';
@@ -71,8 +71,8 @@ export function AuthScreen({ title, intro, children, actions, onSubmit, step }: 
 
 interface AppScreenProps {
   title: string;
-  /** Where the arrow goes. No arrow when left out. */
-  back?: string;
+  /** Where the arrow goes, or what it does. No arrow when left out. */
+  back?: string | (() => void);
   aside?: ReactNode;
   children?: ReactNode;
   actions?: ReactNode;
@@ -92,6 +92,7 @@ export function AppScreen({ title, back, aside, children, actions, panel, initia
         <NavLink to="/" aria-label={t.common.home}>
           <LogoMark />
         </NavLink>
+        <RailItem to="/products" label={t.common.products} icon={<Package size={24} aria-hidden />} also="/categories" />
         {canSeePeople && <RailItem to="/people" label={t.common.people} icon={<Users size={24} aria-hidden />} also="/roles" />}
         <NavLink to="/" className="mt-auto flex flex-col items-center gap-2">
           <span className="shape type-label-small flex size-40 items-center justify-center bg-muted text-foreground">{initials}</span>
@@ -105,7 +106,7 @@ export function AppScreen({ title, back, aside, children, actions, panel, initia
             <div className="flex flex-1 flex-col gap-16 p-16 lg:gap-24 lg:px-24 lg:py-24">
               <header className="flex items-center gap-8">
                 {back && (
-                  <IconButton label={t.common.back} onClick={() => void navigate(back)} className="lg:hidden">
+                  <IconButton label={t.common.back} onClick={() => (typeof back === 'string' ? void navigate(back) : back())} className="lg:hidden">
                     <ArrowLeft size={24} aria-hidden />
                   </IconButton>
                 )}
@@ -151,9 +152,11 @@ export function CardList({ children, className, label }: { children: ReactNode; 
   );
 }
 
-export function CardRow({ title, detail, end, onClick, className }: { title: ReactNode; detail?: ReactNode; end?: ReactNode; onClick?: () => void; className?: string }) {
+/** Figma "List row" (6:296). Products, deliveries, sales and settings all use this row. */
+export function CardRow({ title, detail, end, icon, onClick, className }: { title: ReactNode; detail?: ReactNode; end?: ReactNode; icon?: ReactNode; onClick?: () => void; className?: string }) {
   const body = (
     <>
+      {icon && <span className="shrink-0 text-foreground">{icon}</span>}
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="type-strong break-words text-foreground">{title}</span>
         {detail && <span className="type-small break-words text-muted-foreground">{detail}</span>}
@@ -184,4 +187,31 @@ export function initialsOf(name: string | null, fallback = '?'): string {
   if (!name) return fallback;
   const parts = name.trim().split(/\s+/);
   return ((parts[0]?.[0] ?? '') + (parts.length > 1 ? (parts[parts.length - 1]?.[0] ?? '') : '')).toUpperCase() || fallback;
+}
+
+/** What a side panel on a laptop holds, as on 7.31 and 7.38: a band, a title, the content, and buttons at the foot. */
+export function PanelBody({ title, intro, children, actions }: { title: string; intro?: ReactNode; children?: ReactNode; actions?: ReactNode }) {
+  return (
+    <div className="flex flex-1 flex-col">
+      <PatternBand size="slim" />
+      <div className="flex flex-1 flex-col gap-16 p-24">
+        <div className="flex flex-col gap-4">
+          <h2 className="type-section break-words text-foreground">{title}</h2>
+          {intro && <p className="type-small text-muted-foreground">{intro}</p>}
+        </div>
+        {children}
+      </div>
+      {actions && <div className="flex flex-col gap-12 px-24 pb-24">{actions}</div>}
+    </div>
+  );
+}
+
+/** A chevron at the end of a row that opens something. */
+export function RowArrow() {
+  return <ChevronRight size={20} aria-hidden className="shrink-0 text-foreground" />;
+}
+
+/** The action word at the end of a row, as "Add", "Edit" and "Choose" on 7.2. */
+export function RowAction({ children }: { children: ReactNode }) {
+  return <span className="type-button shrink-0 text-foreground">{children}</span>;
 }

@@ -4,6 +4,7 @@ import { useLocation, useNavigate } from 'react-router';
 import { useText } from '../ui/text';
 import { say } from '../ui/toast';
 import { api } from './api';
+import { chooseProductCopy } from '../offline/products-copy';
 
 const LOCKED = 'jumlisha.locked';
 const LOCKED_FROM = 'jumlisha.lockedFrom';
@@ -30,6 +31,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const setMe = useCallback(
     (next: Me | null) => {
+      chooseProductCopy(next?.current?.id ?? null);
       setMeState(next);
       if (next && next.person.language !== languageRef.current) setLanguage(next.person.language);
     },
@@ -66,6 +68,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const signOut = useCallback(async () => {
+    chooseProductCopy(null);
     try {
       await api.signOut();
     } finally {

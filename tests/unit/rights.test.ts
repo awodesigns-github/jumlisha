@@ -11,6 +11,7 @@ const table: Record<Right, string> = {
   see_stock: 'Y Y Y Y N',
   change_stock: 'N Y Y Y N',
   add_products: 'N Y Y Y Y',
+  change_categories: 'N Y Y Y N',
   change_price: 'N N Y Y N',
   suggest_price: 'N N N N Y',
   see_cost: 'N N Y Y N',

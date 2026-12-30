@@ -181,7 +181,7 @@ export function rolesText(t: Text, roles: readonly Role[]): string {
 }
 
 const SHOWN_RIGHTS: readonly Right[] = [
-  'sell', 'run_own_shift', 'start_return', 'see_stock', 'change_stock', 'add_products', 'change_price',
+  'sell', 'run_own_shift', 'start_return', 'see_stock', 'change_stock', 'add_products', 'change_categories', 'change_price',
   'see_cost', 'see_profit', 'approve_closing_the_day', 'import_list', 'invite_cashier_or_stock_keeper', 'invite_anyone', 'run_business',
 ];
 

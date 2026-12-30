@@ -1,10 +1,9 @@
-import { BUSINESS_KINDS, normalisePhone, type BusinessKind } from '@jumlisha/shared';
-import { Coffee, Store, ShoppingBasket, Package, User } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { normalisePhone } from '@jumlisha/shared';
+import { User } from 'lucide-react';
+import { useState } from 'react';
 import { Navigate, useNavigate } from 'react-router';
 import { Button } from '../ui/button';
-import { cn } from '../ui/cn';
-import { TextField } from '../ui/field';
+import { TextField, readWhole } from '../ui/field';
 import { Notice } from '../ui/notice';
 import { AuthScreen } from '../ui/screen';
 import { fill, useText } from '../ui/text';
@@ -24,7 +23,9 @@ interface Draft {
 }
 let draft: Draft | null = null;
 
-type Step = { name: 'details' } | { name: 'code'; challengeId: string; phoneEnd: string } | { name: 'password'; challengeId: string; code: string } | { name: 'already' };
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+type Step = { name: 'details' } | { name: 'code'; challengeId: string; sentTo: string } | { name: 'password'; challengeId: string; code: string } | { name: 'already' };
 
 /** A1: screens 1.9 to 1.13 and 1.22 to 1.24. */
 export function RegisterScreen() {
@@ -37,13 +38,15 @@ export function RegisterScreen() {
   const [tried, setTried] = useState(false);
   const { busy, failure, run } = useAction();
 
-  const phoneOk = normalisePhone(phone) !== null;
+  const phoneOk = phone.trim() === '' || normalisePhone(phone) !== null;
+  const emailOk = EMAIL.test(email.trim());
   const start = async () => {
-    const sent = await api.registerStart({ fullName: fullName.trim(), phone: normalisePhone(phone) ?? phone, email: email.trim() || undefined, language });
+    const sent = await api.registerStart({ fullName: fullName.trim(), email: email.trim(), phone: phone.trim() ? (normalisePhone(phone) ?? undefined) : undefined, language });
     return sent;
   };
   const alreadyOr = (error: unknown) => {
-    if ((error as ApiFailure | undefined)?.code === 'phone_in_use') setStep({ name: 'already' });
+    const code = (error as ApiFailure | undefined)?.code;
+    if (code === 'phone_in_use' || code === 'email_in_use') setStep({ name: 'already' });
     throw error;
   };
 
@@ -65,17 +68,17 @@ export function RegisterScreen() {
     return (
       <CodeStep
         title={t.register.checkTitle}
-        intro={fill(t.code.sentTo, { end: step.phoneEnd })}
+        intro={fill(t.code.sentTo, { to: step.sentTo })}
         onCheck={async (code) => {
           await api.checkCode({ challengeId: step.challengeId, code }).catch(alreadyOr);
           setStep({ name: 'password', challengeId: step.challengeId, code });
         }}
         onResend={async () => {
           const sent = await start();
-          setStep({ name: 'code', challengeId: sent.challengeId, phoneEnd: sent.phoneEnd });
+          setStep({ name: 'code', challengeId: sent.challengeId, sentTo: sent.sentTo });
         }}
         onBack={() => setStep({ name: 'details' })}
-        backLabel={t.code.changeNumber}
+        backLabel={t.code.changeEmail}
       />
     );
   }
@@ -98,11 +101,11 @@ export function RegisterScreen() {
 
   const submit = () => {
     setTried(true);
-    if (!fullName.trim() || !phoneOk || busy) return;
+    if (!fullName.trim() || !emailOk || !phoneOk || busy) return;
     void run(async () => {
       try {
         const sent = await start();
-        setStep({ name: 'code', challengeId: sent.challengeId, phoneEnd: sent.phoneEnd });
+        setStep({ name: 'code', challengeId: sent.challengeId, sentTo: sent.sentTo });
       } catch (error) {
         alreadyOr(error);
       }
@@ -134,6 +137,16 @@ export function RegisterScreen() {
         error={tried && !fullName.trim() ? t.fields.required : undefined}
       />
       <TextField
+        label={t.fields.email}
+        type="email"
+        autoComplete="email"
+        autoCapitalize="none"
+        value={email}
+        onChange={(event) => setEmail(event.target.value)}
+        hint={t.fields.emailHint}
+        error={tried && !emailOk ? t.fields.emailWrong : undefined}
+      />
+      <TextField
         label={t.fields.phone}
         type="tel"
         autoComplete="tel"
@@ -143,39 +156,22 @@ export function RegisterScreen() {
         hint={t.fields.phoneHint}
         error={tried && !phoneOk ? t.fields.phoneWrong : undefined}
       />
-      <TextField
-        label={t.fields.email}
-        type="email"
-        autoComplete="email"
-        autoCapitalize="none"
-        value={email}
-        onChange={(event) => setEmail(event.target.value)}
-        hint={t.fields.emailHint}
-      />
       <Notice title={t.register.joiningTitle} detail={t.register.joiningDetail} icon={<User size={24} aria-hidden />} />
     </AuthScreen>
   );
 }
 
-const KIND_ICONS: Record<BusinessKind, ReactNode> = {
-  supermarket: <ShoppingBasket size={24} aria-hidden />,
-  mini_market: <Store size={24} aria-hidden />,
-  shop: <Package size={24} aria-hidden />,
-  cafe: <Coffee size={24} aria-hidden />,
-};
-
-/** A1: screen 2.1, then 1.14 and 1.25. The product and practice sale steps come in phases 2 and 3. */
+/** A1: screen 2.1, then the product step 2.2, then 1.14 and 1.25. The practice sale (2.3) comes in phase 3. */
 export function SetupScreen() {
   const { t } = useText();
   const { me, setMe } = useSession();
   const navigate = useNavigate();
   const [name, setName] = useState('');
-  const [kind, setKind] = useState<BusinessKind | null>(null);
   const [tried, setTried] = useState(false);
-  const [ready, setReady] = useState(false);
+  const [stage, setStage] = useState<'business' | 'product' | 'ready'>('business');
   const { busy, failure, run } = useAction();
 
-  if (ready && me) {
+  if (stage === 'ready' && me) {
     return (
       <AuthScreen
         title={fill(t.setup.readyTitle, { name: me.person.fullName.split(' ')[0] ?? '' })}
@@ -190,24 +186,26 @@ export function SetupScreen() {
       </AuthScreen>
     );
   }
+  if (stage === 'product' && me) return <FirstProduct onDone={() => setStage('ready')} />;
   if (!draft) return <Navigate to={me ? '/' : '/register'} replace />;
   const kept = draft;
 
   const submit = () => {
     setTried(true);
-    if (!name.trim() || !kind || busy) return;
+    if (!name.trim() || busy) return;
     void run(async () => {
       const created = await api.registerFinish({
         challengeId: kept.challengeId,
         code: kept.code,
         password: kept.password,
         businessName: name.trim(),
-        businessKind: kind,
+        // Only supermarkets in the MVP, so the kind is not asked (Joseph, 30 December 2026).
+        businessKind: 'supermarket',
         deviceId: deviceId(),
       });
       draft = null;
       setMe(created);
-      setReady(true);
+      setStage('product');
     });
   };
 
@@ -230,24 +228,55 @@ export function SetupScreen() {
         onChange={(event) => setName(event.target.value)}
         error={tried && !name.trim() ? t.fields.required : undefined}
       />
-      <fieldset className="flex flex-col gap-8">
-        <legend className="type-section pb-12 text-foreground">{t.setup.kindTitle}</legend>
-        {BUSINESS_KINDS.map((value) => (
-          <label
-            key={value}
-            className={cn(
-              'shape type-strong flex h-64 cursor-pointer items-center gap-12 px-16',
-              kind === value ? 'bg-accent text-on-selected' : 'bg-card text-foreground',
-              'has-[:focus-visible]:outline-3 has-[:focus-visible]:outline-ring',
-            )}
-          >
-            <input type="radio" name="kind" value={value} checked={kind === value} onChange={() => setKind(value)} className="sr-only" />
-            {KIND_ICONS[value]}
-            {t.setup.kinds[value]}
-          </label>
-        ))}
-        {tried && !kind && <p className="type-small text-problem-text">{t.setup.kindMissing}</p>}
-      </fieldset>
+    </AuthScreen>
+  );
+}
+
+/** Screen 2.2: one thing the shop sells, name and price. It can be left for later. */
+function FirstProduct({ onDone }: { onDone: () => void }) {
+  const { t } = useText();
+  const [name, setName] = useState('');
+  const [price, setPrice] = useState('');
+  const [tried, setTried] = useState(false);
+  const [id] = useState(() => crypto.randomUUID());
+  const { busy, failure, run } = useAction();
+  const value = readWhole(price);
+
+  const submit = () => {
+    setTried(true);
+    if (!name.trim() || value === null || busy) return;
+    void run(async () => {
+      await api.addProduct({ id, name: name.trim(), price: value });
+      onDone();
+    });
+  };
+
+  return (
+    <AuthScreen
+      step={t.setup.productStep}
+      title={t.setup.productTitle}
+      onSubmit={submit}
+      actions={
+        <>
+          <Button type="submit" variant="primary" wide disabled={busy}>
+            {t.common.next}
+          </Button>
+          <Button variant="quiet" wide disabled={busy} onClick={onDone}>
+            {t.setup.productSkip}
+          </Button>
+        </>
+      }
+    >
+      <ErrorNotice failure={failure} />
+      <TextField label={t.newProduct.name} value={name} onChange={(event) => setName(event.target.value)} error={tried && !name.trim() ? t.fields.required : undefined} />
+      <TextField
+        label={t.newProduct.price}
+        inputMode="numeric"
+        value={price}
+        onChange={(event) => setPrice(event.target.value)}
+        error={tried && value === null ? t.newProduct.priceWrong : undefined}
+      />
+      <p className="type-body text-muted-foreground">{t.setup.productNote}</p>
     </AuthScreen>
   );
 }

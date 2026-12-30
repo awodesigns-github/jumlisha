@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { type Member } from '@jumlisha/shared';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import {
-  Client, type Person, addStaff, admin, cleanUp, expectRefused, lastCode, membershipStatus, randomPhone, registerOwner,
+  Client, type Person, addStaff, admin, cleanUp, expectRefused, lastCode, membershipStatus, randomEmail, registerOwner,
   rememberAddress, strongPassword,
 } from './helpers.js';
 
@@ -17,8 +17,8 @@ beforeAll(async () => {
 });
 afterAll(cleanUp);
 
-const startRegister = (client: Client, phone: string) =>
-  client.post('/register/start', { fullName: 'Test Mpya', phone, language: 'en' });
+const startRegister = (client: Client, email: string) =>
+  client.post('/register/start', { fullName: 'Test Mpya', email, language: 'en' });
 
 describe('two owners removing each other at the same moment', () => {
   test('always leave one active owner, and one of the two is refused', async () => {
@@ -53,15 +53,15 @@ describe('two owners removing each other at the same moment', () => {
 });
 
 describe('the code limit per network address', () => {
-  test('counts register/start answered phone_in_use, so the answer is hidden after the limit', async () => {
+  test('counts register/start answered email_in_use, so the answer is hidden after the limit', async () => {
     const client = new Client();
-    // 30 an hour from one address, half of them for a phone that has an account.
+    // 30 an hour from one address, half of them for an email that has an account.
     for (let i = 1; i <= 30; i += 1) {
-      const answer = await startRegister(client, i % 2 === 0 ? owner.phone : randomPhone());
+      const answer = await startRegister(client, i % 2 === 0 ? owner.email : randomEmail());
       expect([200, 409]).toContain(answer.status);
     }
-    expectRefused(await startRegister(client, owner.phone), 429, 'too_many_codes');
-    expectRefused(await startRegister(client, randomPhone()), 429, 'too_many_codes');
+    expectRefused(await startRegister(client, owner.email), 429, 'too_many_codes');
+    expectRefused(await startRegister(client, randomEmail()), 429, 'too_many_codes');
   });
 
   test('IPv6 addresses in one /64 share one limit', async () => {
@@ -69,24 +69,24 @@ describe('the code limit per network address', () => {
     const prefix = `2001:db8:${hex()}:${hex()}`;
     rememberAddress(`${prefix}::/64`);
     for (let i = 1; i <= 30; i += 1) {
-      const answer = await startRegister(new Client(undefined, `${prefix}::${i.toString(16)}`), randomPhone());
+      const answer = await startRegister(new Client(undefined, `${prefix}::${i.toString(16)}`), randomEmail());
       expect({ i, status: answer.status }).toEqual({ i, status: 200 });
     }
-    expectRefused(await startRegister(new Client(undefined, `${prefix}::ffff`), randomPhone()), 429, 'too_many_codes');
-    expectRefused(await startRegister(new Client(undefined, `${prefix}:1:2:3:4`), randomPhone()), 429, 'too_many_codes');
+    expectRefused(await startRegister(new Client(undefined, `${prefix}::ffff`), randomEmail()), 429, 'too_many_codes');
+    expectRefused(await startRegister(new Client(undefined, `${prefix}:1:2:3:4`), randomEmail()), 429, 'too_many_codes');
     // Another /64 is not affected.
     const elsewhere = `2001:db8:${hex()}:${hex()}`;
     rememberAddress(`${elsewhere}::/64`);
-    expect((await startRegister(new Client(undefined, `${elsewhere}::1`), randomPhone())).status).toBe(200);
+    expect((await startRegister(new Client(undefined, `${elsewhere}::1`), randomEmail())).status).toBe(200);
   });
 
   test.each(['not-an-address', '999.1.1.1', '1.2.3.4, ::zz', '', ',,,', '[::1]:80', 'x'.repeat(300)])(
     'a malformed X-Forwarded-For %j gives no server fault',
     async (header) => {
       const client = new Client(undefined, header);
-      const register = await startRegister(client, randomPhone());
+      const register = await startRegister(client, randomEmail());
       expect(register.status).toBeLessThan(500);
-      const signIn = await client.post('/sign-in', { login: owner.phone, password: strongPassword(), deviceId: client.deviceId });
+      const signIn = await client.post('/sign-in', { login: owner.email, password: strongPassword(), deviceId: client.deviceId });
       expect(signIn.status).toBeLessThan(500);
     },
   );
@@ -124,19 +124,19 @@ describe('a form-encoded body', () => {
 
   test('is refused by register/finish, and the code still works afterwards', async () => {
     const client = new Client();
-    const phone = randomPhone();
-    const start = await client.post<{ challengeId: string }>('/register/start', { fullName: 'Test Fomu', phone, language: 'en' });
-    const code = await lastCode(phone);
+    const email = randomEmail();
+    const start = await client.post<{ challengeId: string }>('/register/start', { fullName: 'Test Fomu', email, language: 'en' });
+    const code = await lastCode(email);
     const fields = new URLSearchParams({
-      challengeId: start.body.challengeId, code, password: strongPassword(), businessName: 'Test Fomu', businessKind: 'shop', deviceId: client.deviceId,
+      challengeId: start.body.challengeId, code, password: strongPassword(), businessName: 'Test Fomu', businessKind: 'supermarket', deviceId: client.deviceId,
     });
     expect(await client.raw('POST', '/register/finish', fields.toString(), form)).toEqual({ status: 415, body: { code: 'invalid' } });
-    expect((await admin.query('select from person where phone = $1', [phone])).rowCount).toBe(0);
+    expect((await admin.query('select from person where email = $1', [email])).rowCount).toBe(0);
     expect((await client.post('/codes/check', { challengeId: start.body.challengeId, code })).status).toBe(204);
   });
 
   test('is refused by POST /invitations, and no invitation is made', async () => {
-    const contact = randomPhone();
+    const contact = randomEmail();
     const fields = new URLSearchParams({ contact, roles: 'cashier' });
     expect(await owner.client.raw('POST', '/invitations', fields.toString(), form)).toEqual({ status: 415, body: { code: 'invalid' } });
     expect((await admin.query('select from invitation where contact = $1', [contact])).rowCount).toBe(0);

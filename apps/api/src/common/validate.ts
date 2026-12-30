@@ -2,7 +2,14 @@ import { BUSINESS_KINDS, type BusinessKind, type Language, ROLES, type Role, nor
 import { fail } from './errors.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const EMAIL = /^[^\s@]{1,64}@[^\s@]{1,255}\.[^\s@]{2,}$/;
+/**
+ * A plain address and nothing else: no display name, quotes, angle brackets, commas, semicolons
+ * or spaces, so the mailer can never read a second address out of it.
+ */
+const EMAIL = /^[a-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[a-z0-9!#$%&'*+/=?^_`{|}~-]+)*@(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
+/** Line breaks, NUL and every other control character, also the Unicode line and paragraph breaks. */
+// eslint-disable-next-line no-control-regex -- control characters are what it looks for.
+const NOT_ONE_LINE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
 
 /** The body as a plain object, or a refusal. */
 export function object(body: unknown): Record<string, unknown> {
@@ -13,7 +20,8 @@ export function object(body: unknown): Record<string, unknown> {
 export function text(value: unknown, max = 200): string {
   if (typeof value !== 'string') throw fail('invalid');
   const trimmed = value.trim();
-  if (trimmed === '' || trimmed.length > max) throw fail('invalid');
+  // Names are one line: they go into emails, slips and lists.
+  if (trimmed === '' || trimmed.length > max || NOT_ONE_LINE.test(trimmed)) throw fail('invalid');
   return trimmed;
 }
 
@@ -30,8 +38,13 @@ export function phone(value: unknown): string {
 
 export function email(value: unknown): string {
   const normal = typeof value === 'string' ? value.trim().toLowerCase() : '';
-  if (!EMAIL.test(normal) || normal.length > 254) throw fail('invalid');
+  if (normal.length > 254 || normal.indexOf('@') > 64 || !EMAIL.test(normal)) throw fail('invalid');
   return normal;
+}
+
+/** Absent, null or empty is no phone. */
+export function optionalPhone(value: unknown): string | null {
+  return value === undefined || value === null || value === '' ? null : phone(value);
 }
 
 /** A phone number or an email, in the form they are stored in. */

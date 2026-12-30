@@ -7,7 +7,9 @@ import { Notice } from '../ui/notice';
 import { AppScreen, AuthScreen, CardList, CardRow, initialsOf } from '../ui/screen';
 import { fill, useText } from '../ui/text';
 import { api } from './api';
+import { chooseProductCopy } from '../offline/products-copy';
 import { ErrorNotice, rolesText, useAction } from './parts';
+import { mayArrangeCategories } from './product-parts';
 import { useSession } from './session';
 
 /** How often a waiting screen asks again. "This page changes by itself." */
@@ -50,7 +52,10 @@ function ChooseBusiness({ me, onChosen }: { me: Me; onChosen?: () => void }) {
   const only = me.businesses.length === 1 && !onChosen ? me.businesses[0] : undefined;
 
   useEffect(() => {
-    if (only) void run(async () => setMe(await api.chooseBusiness({ businessId: only.id })));
+    if (only) void run(async () => {
+      chooseProductCopy(null);
+      setMe(await api.chooseBusiness({ businessId: only.id }));
+    });
     // Runs once for a single business.
   }, [only?.id]);
 
@@ -77,6 +82,7 @@ function ChooseBusiness({ me, onChosen }: { me: Me; onChosen?: () => void }) {
                 ? undefined
                 : () =>
                     void run(async () => {
+                      chooseProductCopy(null);
                       setMe(await api.chooseBusiness({ businessId: business.id }));
                       onChosen?.();
                     })
@@ -129,7 +135,7 @@ function NoRole({ me }: { me: Me }) {
         </Button>
       }
     >
-      <Notice title={fill(t.home.signedInAs, { name: me.person.fullName })} detail={maskPhone(me.person.phone)} icon={<User size={24} aria-hidden />} />
+      <Notice title={fill(t.home.signedInAs, { name: me.person.fullName })} detail={me.person.phone ? maskPhone(me.person.phone) : me.person.email} icon={<User size={24} aria-hidden />} />
     </AuthScreen>
   );
 }
@@ -152,6 +158,8 @@ function Home({ me, current }: { me: Me; current: CurrentBusiness }) {
   const [leaving, setLeaving] = useState(false);
   const [choosing, setChoosing] = useState(false);
   const mayInvite = can(current.roles, 'invite_cashier_or_stock_keeper');
+  const mayAdd = can(current.roles, 'add_products');
+  const mayArrange = mayArrangeCategories(current.roles);
   const first = me.person.fullName.split(' ')[0] ?? '';
 
   if (current.roles.length === 0) return <NoRole me={me} />;
@@ -162,19 +170,19 @@ function Home({ me, current }: { me: Me; current: CurrentBusiness }) {
       <p className="type-section text-foreground">{fill(t.home.greeting, { name: first })}</p>
       <p className="type-body text-muted-foreground">{fill(t.home.signedInAs, { name: `${me.person.fullName}, ${rolesText(t, current.roles).toLowerCase()}` })}</p>
       <Notice title={t.home.nextTitle} detail={t.home.nextDetail} />
-      {(mayInvite || me.businesses.length > 1) && (
-        <CardList>
-          {mayInvite && <CardRow title={t.people.title} detail={t.people.add} onClick={() => void navigate('/people')} />}
-          {mayInvite && <CardRow title={t.roles.title} detail={t.roles.intro} onClick={() => void navigate('/roles')} />}
-          {me.businesses.length > 1 && (
-            <CardRow
-              title={t.home.switchBusiness}
-              detail={me.businesses.map((business) => business.name).join(', ')}
-              onClick={() => setChoosing(true)}
-            />
-          )}
-        </CardList>
-      )}
+      <CardList>
+        <CardRow title={t.products.title} detail={mayAdd ? t.home.productsDetail : t.home.productsLook} onClick={() => void navigate('/products')} />
+        {mayArrange && <CardRow title={t.categories.title} detail={t.categories.intro} onClick={() => void navigate('/categories')} />}
+        {mayInvite && <CardRow title={t.people.title} detail={t.people.add} onClick={() => void navigate('/people')} />}
+        {mayInvite && <CardRow title={t.roles.title} detail={t.roles.intro} onClick={() => void navigate('/roles')} />}
+        {me.businesses.length > 1 && (
+          <CardRow
+            title={t.home.switchBusiness}
+            detail={me.businesses.map((business) => business.name).join(', ')}
+            onClick={() => setChoosing(true)}
+          />
+        )}
+      </CardList>
       <div className="flex flex-col gap-12 md:flex-row">
         <Button
           variant="secondary"

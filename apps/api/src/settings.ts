@@ -23,6 +23,15 @@ function appUrl(): string {
   return url.origin;
 }
 
+/** The email server. Production may run without one, and then refuses to send. */
+function mail(): { smtpUrl: string; from: string } | null {
+  const smtpUrl = process.env.SMTP_URL;
+  if (!smtpUrl) return null;
+  const from = process.env.MAIL_FROM;
+  if (!from) throw new Error('Set MAIL_FROM, the sender of emails, together with SMTP_URL.');
+  return { smtpUrl, from };
+}
+
 export const settings = {
   /** GET /api/test/outbox exists, so tests can read codes and links back. */
   outbox: process.env.SMS_OUTBOX === '1',
@@ -31,4 +40,11 @@ export const settings = {
   /** Codes and links may be written to the log. Never outside development and tests. */
   logMessages: isDevelopment,
   appUrl: appUrl(),
+  mail: mail(),
+  /**
+   * In development and tests, real email goes only to this address. Every other message stays in
+   * the outbox, so a test never writes to a real person.
+   */
+  testEmail: isDevelopment ? (process.env.TEST_EMAIL?.trim().toLowerCase() || null) : null,
+  isDevelopment,
 } as const;

@@ -1,0 +1,245 @@
+import type { BaseUnit, Barcode, Category, Product, ProductStatus, Unit, Variant } from '@jumlisha/shared';
+import { readBarcode } from '@jumlisha/shared';
+import type pg from 'pg';
+import { ApiException, fail } from '../common/errors.js';
+import type { Auth } from '../auth/session.js';
+import { audit } from '../people/me.js';
+
+// ---- Checking what a request sends ----
+
+/** The largest amount an integer column holds. Money and quantities are whole numbers. */
+const MAX_WHOLE = 2_147_483_647;
+
+/** Whole shillings, never negative, never a fraction. */
+export function money(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0 || value > MAX_WHOLE) throw fail('invalid');
+  return value;
+}
+
+/** A whole number from `min`. */
+export function whole(value: unknown, min: number): number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < min || value > MAX_WHOLE) throw fail('invalid');
+  return value;
+}
+
+export function optional<T>(value: unknown, read: (value: unknown) => T): T | undefined {
+  return value === undefined ? undefined : read(value);
+}
+
+export function nullable<T>(read: (value: unknown) => T): (value: unknown) => T | null {
+  return (value) => (value === null ? null : read(value));
+}
+
+export function bool(value: unknown): boolean {
+  if (typeof value !== 'boolean') throw fail('invalid');
+  return value;
+}
+
+export function baseUnit(value: unknown): BaseUnit {
+  if (value !== 'piece' && value !== 'gram' && value !== 'millilitre') throw fail('invalid');
+  return value;
+}
+
+/** As readBarcode stores it, or barcode_invalid. */
+export function barcode(value: unknown): string {
+  const code = typeof value === 'string' && value.length <= 20 ? readBarcode(value) : null;
+  if (!code) throw fail('barcode_invalid');
+  return code;
+}
+
+export function list(value: unknown, max: number): unknown[] {
+  if (!Array.isArray(value) || value.length > max) throw fail('invalid');
+  return value;
+}
+
+// ---- Reading products back ----
+
+interface ProductRow {
+  id: string;
+  name: string;
+  category_id: string;
+  base_unit: BaseUnit;
+  is_counted: boolean;
+  low_at: number | null;
+  tax_category: string | null;
+  status: ProductStatus;
+  updated_at: Date;
+}
+
+interface VariantRow {
+  id: string;
+  product_id: string;
+  option_values: Record<string, string>;
+  price: number;
+  cost: number | null;
+}
+
+interface UnitRow extends Unit {
+  variant_id: string;
+}
+
+interface BarcodeRow {
+  code: string;
+  variant_id: string;
+  unit_id: string | null;
+}
+
+/**
+ * Products of the transaction's business, in the order of `ids`. Ids it does not have are left
+ * out. Cost is in the answer only for someone who may see it.
+ */
+export async function loadProducts(db: pg.PoolClient, ids: string[], seeCost: boolean): Promise<Product[]> {
+  if (ids.length === 0) return [];
+  const [products, variants, units, barcodes] = await Promise.all([
+    db.query<ProductRow>(
+      `select id, name, category_id, base_unit, is_counted, low_at, tax_category, status, updated_at
+       from product where id = any($1)`,
+      [ids],
+    ),
+    db.query<VariantRow>(
+      `select id, product_id, option_values, price, cost from variant where product_id = any($1) order by position, created_at, id`,
+      [ids],
+    ),
+    db.query<UnitRow>(
+      `select u.id, u.variant_id, u.name, u.contains, u.price from unit u join variant v on v.id = u.variant_id
+       where v.product_id = any($1) order by u.position, u.created_at, u.id`,
+      [ids],
+    ),
+    db.query<BarcodeRow>(
+      `select b.code, b.variant_id, b.unit_id from barcode b join variant v on v.id = b.variant_id
+       where v.product_id = any($1) order by b.created_at, b.code`,
+      [ids],
+    ),
+  ]);
+  const byId = new Map(products.rows.map((row) => [row.id, row]));
+  return ids.flatMap((id) => {
+    const row = byId.get(id);
+    if (!row) return [];
+    const product: Product = {
+      id: row.id,
+      name: row.name,
+      categoryId: row.category_id,
+      baseUnit: row.base_unit,
+      isCounted: row.is_counted,
+      lowAt: row.low_at,
+      taxCategory: row.tax_category,
+      status: row.status,
+      variants: variants.rows
+        .filter((variant) => variant.product_id === id)
+        .map((variant) => toVariant(variant, units.rows, barcodes.rows, seeCost)),
+      updatedAt: row.updated_at.toISOString(),
+    };
+    return [product];
+  });
+}
+
+function toVariant(row: VariantRow, units: UnitRow[], barcodes: BarcodeRow[], seeCost: boolean): Variant {
+  const variant: Variant = {
+    id: row.id,
+    optionValues: row.option_values,
+    price: row.price,
+    barcodes: barcodes
+      .filter((one) => one.variant_id === row.id)
+      .map((one): Barcode => ({ code: one.code, unitId: one.unit_id })),
+    units: units
+      .filter((one) => one.variant_id === row.id)
+      .map((one): Unit => ({ id: one.id, name: one.name, contains: one.contains, price: one.price })),
+  };
+  // Left out, not set to null, for someone who may not see cost.
+  if (seeCost) variant.cost = row.cost;
+  return variant;
+}
+
+export async function loadProduct(db: pg.PoolClient, id: string, seeCost: boolean): Promise<Product> {
+  const [product] = await loadProducts(db, [id], seeCost);
+  if (!product) throw fail('not_found');
+  return product;
+}
+
+/** The product changed, so the device copies fetch it again. */
+export async function touchProduct(db: pg.PoolClient, productId: string): Promise<void> {
+  await db.query('update product set updated_at = now() where id = $1', [productId]);
+}
+
+// ---- Barcodes ----
+
+/**
+ * Gives a code to a variant, or a unit of it. The same code sent again for the same place adds
+ * nothing. A code another place has is refused, naming the product that has it.
+ */
+export async function addBarcode(
+  db: pg.PoolClient,
+  auth: Auth,
+  code: string,
+  variantId: string,
+  unitId: string | null,
+  address: string | null,
+): Promise<void> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const added = await db.query(
+      `insert into barcode (id, business_id, code, variant_id, unit_id, created_by, device_id)
+       values (gen_random_uuid(), current_business(), $1, $2, $3, $4, $5)
+       on conflict (business_id, code) do nothing`,
+      [code, variantId, unitId, auth.personId, auth.deviceId],
+    );
+    if (added.rowCount) {
+      await audit(db, {
+        action: 'barcode_added', personId: auth.personId, deviceId: auth.deviceId, address, targetId: variantId,
+        after: { code, variantId, unitId },
+      });
+      return;
+    }
+    const { rows } = await db.query<{ variant_id: string; unit_id: string | null; product_id: string; name: string }>(
+      `select b.variant_id, b.unit_id, v.product_id, p.name from barcode b
+       join variant v on v.id = b.variant_id join product p on p.id = v.product_id
+       where b.code = $1`,
+      [code],
+    );
+    const holder = rows[0];
+    // Removed between the two steps: try once more.
+    if (!holder) continue;
+    if (holder.variant_id === variantId && holder.unit_id === unitId) return;
+    throw new ApiException({ code: 'barcode_in_use', productId: holder.product_id, productName: holder.name });
+  }
+  throw fail('barcode_in_use');
+}
+
+// ---- Categories ----
+
+interface CategoryRow {
+  id: string;
+  name: string;
+  position: number;
+  is_default: boolean;
+  product_count: number;
+}
+
+export async function loadCategories(db: pg.PoolClient, id?: string): Promise<Category[]> {
+  const { rows } = await db.query<CategoryRow>(
+    `select c.id, c.name, c.position, c.is_default,
+       (select count(*) from product p where p.category_id = c.id)::integer as product_count
+     from category c where $1::uuid is null or c.id = $1
+     order by c.position, c.created_at, c.id`,
+    [id ?? null],
+  );
+  return rows.map((row) => ({
+    id: row.id,
+    name: row.name,
+    position: row.position,
+    isDefault: row.is_default,
+    productCount: row.product_count,
+  }));
+}
+
+/** Turns a broken unique rule into the answer the app understands. */
+export function uniqueRefusal(error: unknown): never {
+  const failure = error as { code?: string; constraint?: string };
+  if (failure.code === '23505' && failure.constraint === 'category_name') throw fail('category_name_in_use');
+  // An id the device made that is already used, perhaps by another business.
+  if (failure.code === '23505') throw fail('invalid', 409);
+  // A category deleted while a product was being added to it.
+  if (failure.code === '23503') throw fail('invalid', 409);
+  // A rule of the tables, such as one variant for a product without options.
+  if (failure.code === '23514') throw fail('invalid');
+  throw error;
+}

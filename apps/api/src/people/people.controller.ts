@@ -19,7 +19,7 @@ interface MemberRow {
 }
 
 const MEMBERS = `
-  select m.id, p.full_name, p.phone as contact, m.roles, m.status, m.ends_at, m.person_id = $1 as is_you
+  select m.id, p.full_name, coalesce(p.email, p.phone) as contact, m.roles, m.status, m.ends_at, m.person_id = $1 as is_you
   from membership m join person p on p.id = m.person_id`;
 const INVITED = `
   select i.id, null as full_name, i.contact, i.roles, 'invited' as status, i.ends_at, false as is_you

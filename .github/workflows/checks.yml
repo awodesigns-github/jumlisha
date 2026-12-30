@@ -47,9 +47,11 @@ jobs:
       - run: npm run db:migrate
       - run: npm run test:wall
       - run: npm run test:people
+      - run: npm run test:products
       - run: npm run build:trials
       - run: npx playwright install --with-deps webkit
       - name: Offline and scanning trials
         env:
           WEBKIT: '1'
         run: npm run test:trials
+      - run: npm run test:journeys

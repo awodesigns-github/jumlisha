@@ -1,3 +1,4 @@
+import { ScanBarcode, Search } from 'lucide-react';
 import { useId, useState, type InputHTMLAttributes, type ReactNode } from 'react';
 import { cn } from './cn';
 import { useText } from './text';
@@ -80,4 +81,32 @@ export function PasswordField({ label, hint, error, invalid, className, ...props
       )}
     </Field>
   );
+}
+
+/** Figma "Search" (6:159): always ready for a scan. The barcode button shows only where scanning is offered. */
+export function SearchField({ label, onScan, scanLabel, className, ...props }: Omit<InputHTMLAttributes<HTMLInputElement>, 'type'> & { label: string; onScan?: () => void; scanLabel?: string }) {
+  return (
+    <div className={cn('flex h-control w-full items-center gap-12 border-b-2 border-input focus-within:border-b-3', className)}>
+      <Search size={20} aria-hidden className="shrink-0 text-foreground" />
+      <input
+        type="search"
+        aria-label={label}
+        placeholder={label}
+        className="type-body h-full min-w-0 flex-1 border-0 bg-transparent text-foreground outline-none placeholder:text-muted-foreground"
+        {...props}
+      />
+      {onScan && (
+        <button type="button" aria-label={scanLabel} onClick={onScan} className="shape flex size-control shrink-0 items-center justify-center text-foreground active:bg-muted">
+          <ScanBarcode size={24} aria-hidden />
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** Whole shillings or a count typed with or without commas. Null when it is not a whole number. */
+export function readWhole(text: string): number | null {
+  const digits = text.replace(/[\s,]/g, '');
+  if (!/^\d{1,12}$/.test(digits)) return null;
+  return Number(digits);
 }
