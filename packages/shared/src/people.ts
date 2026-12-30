@@ -14,7 +14,8 @@ export const INVITATION_HOURS = 24;
 export const LOCK_AFTER_IDLE_MINUTES = 5;
 export const UNDO_SECONDS = 6;
 
-export const BUSINESS_KINDS = ['supermarket', 'mini_market', 'shop', 'cafe'] as const;
+/** Only supermarkets in the MVP, decided by Joseph on 30 December 2026. */
+export const BUSINESS_KINDS = ['supermarket'] as const;
 export type BusinessKind = (typeof BUSINESS_KINDS)[number];
 export type Language = 'en' | 'sw';
 
@@ -34,6 +35,7 @@ export type ErrorCode =
   | 'too_many_codes'
   | 'weak_password'
   | 'phone_in_use'
+  | 'email_in_use'
   | 'invitation_used'
   | 'invitation_expired'
   | 'not_allowed'
@@ -58,18 +60,22 @@ export interface ApiError {
 
 // ---- A1 Register ----
 
-/** POST /api/register/start → CodeSent. Sends an SMS code to the phone. */
+/**
+ * POST /api/register/start → CodeSent. Sends a code to the email.
+ * Codes and links go by email in the MVP, decided by Joseph on 30 December 2026. SMS comes later.
+ */
 export interface RegisterStart {
   fullName: string;
-  phone: string;
-  email?: string;
+  email: string;
+  /** Optional in the MVP. Signing in with it works once it is saved. */
+  phone?: string;
   language: Language;
 }
 
 export interface CodeSent {
   challengeId: string;
-  /** Last digits only, for "We sent a code to ••• 456". */
-  phoneEnd: string;
+  /** Where the code went, partly hidden, such as "jo•••@gmail.com". */
+  sentTo: string;
 }
 
 /** POST /api/codes/check → 204. Tells the app the code is right before the password screen. */
@@ -99,7 +105,7 @@ export interface SignIn {
 export type SignInResult =
   | { status: 'signed_in'; me: Me }
   /** A device the person has not used before. Finish with POST /api/sign-in/code. */
-  | { status: 'needs_code'; challengeId: string; phoneEnd: string };
+  | { status: 'needs_code'; challengeId: string; sentTo: string };
 
 /** POST /api/sign-in/code → Me. */
 export type SignInCode = CodeCheck;
@@ -120,7 +126,7 @@ export interface ChooseBusiness {
 
 /** GET /api/me → Me, or 401. */
 export interface Me {
-  person: { id: string; fullName: string; phone: string; email: string | null; language: Language };
+  person: { id: string; fullName: string; phone: string | null; email: string; language: Language };
   /** Every business the person belongs to and is active in. */
   businesses: { id: string; name: string; roles: Role[] }[];
   /** Businesses where a manager or owner role waits for an owner to confirm it. */
@@ -141,9 +147,9 @@ export interface CurrentBusiness {
 
 // ---- C1 Invitations ----
 
-/** POST /api/invitations → InvitationSent. Sends an SMS with the link. */
+/** POST /api/invitations → InvitationSent. Sends an email with the link. */
 export interface InvitationNew {
-  /** Phone or email. */
+  /** An email in the MVP. A phone is refused until SMS comes. */
   contact: string;
   roles: Role[];
   /** Only for an onboarding helper. */
@@ -169,7 +175,7 @@ export interface InvitationView {
 /** POST /api/invitations/:token/register → CodeSent. For a contact without an account. */
 export interface InvitationRegisterStart {
   fullName: string;
-  /** Needed when the invitation went to an email, so the code can be sent by SMS. */
+  /** Optional, as in RegisterStart. The code goes to the invited email. */
   phone?: string;
   language: Language;
 }

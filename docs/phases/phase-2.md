@@ -28,3 +28,10 @@ Journeys E1, E2 and E3, and the "one product" step of A1. Written by the Lead on
 - The Barcode and Default category tests in `tests.md` pass.
 - Business A cannot reach business B through any new address.
 - Every right refused in `rules.md` for these journeys is refused by the server.
+
+## Changes to phase 1, decided by Joseph on 30 December 2026
+
+1. **Supermarkets only.** `supermarket` is the only kind of business in the MVP, so setup no longer asks for the kind.
+2. **Nobody is kept without a role.** Taking away a person's last role removes them from the business. The screen says so first.
+3. **The code boxes' corner** is the token `--radius-code` (16px).
+4. **Codes and invitation links go by email in the MVP.** SMS comes later. An email is required to register and a phone is optional. Invitations go to an email. Messages go through one sender with an email channel (SMTP, set with `SMTP_URL` and `MAIL_FROM`) and room for an SMS channel later. Without `SMTP_URL`, development and tests use the outbox, and production refuses to send. Test emails go only to the address in `TEST_EMAIL` in the local `.env`, never to a real customer.

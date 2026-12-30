@@ -14,7 +14,7 @@
 
   --space-0:0; --space-2:2px; --space-4:4px; --space-8:8px; --space-12:12px; --space-16:16px; --space-20:20px;
   --space-24:24px; --space-32:32px; --space-40:40px; --space-48:48px; --space-64:64px;
-  --radius-none:0; --radius-sm:4px; --radius-md:6px; --radius-lg:10px; --radius-tight:6px; --radius-round:24px; --radius-panel:40px; --radius-full:999px;
+  --radius-none:0; --radius-sm:4px; --radius-md:6px; --radius-lg:10px; --radius-tight:6px; --radius-code:16px; --radius-round:24px; --radius-panel:40px; --radius-full:999px;
 
   --size-control:48px; --size-control-large:64px; --size-tile-height:112px; --size-row-height:64px;
 
