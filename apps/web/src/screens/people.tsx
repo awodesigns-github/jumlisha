@@ -1,4 +1,4 @@
-import { can, canAttach, normalisePhone, type CurrentBusiness, type Me, type Member, type Role } from '@jumlisha/shared';
+import { can, canAttach, type CurrentBusiness, type Me, type Member, type Role } from '@jumlisha/shared';
 import { TriangleAlert, User } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
@@ -451,7 +451,6 @@ function AddPerson({ open, onClose, current, reload }: { open: boolean; onClose:
   const [roles, setRoles] = useState<Role[]>([]);
   const [tried, setTried] = useState(false);
   const { busy, failure, run } = useAction();
-  const phone = normalisePhone(contact);
   const email = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact.trim());
   const shown = SHOWN_ROLES.filter((role) => canAttach(current.roles, role));
 
@@ -463,9 +462,9 @@ function AddPerson({ open, onClose, current, reload }: { open: boolean; onClose:
   };
   const send = () => {
     setTried(true);
-    if ((!phone && !email) || busy) return;
+    if (!email || busy) return;
     void run(async () => {
-      const sent = await api.invite({ contact: phone ?? contact.trim(), roles });
+      const sent = await api.invite({ contact: contact.trim(), roles });
       await reload();
       say(fill(t.people.sentToast, { time: clock(sent.expiresAt) }));
       close();
@@ -497,7 +496,7 @@ function AddPerson({ open, onClose, current, reload }: { open: boolean; onClose:
         value={contact}
         onChange={(event) => setContact(event.target.value)}
         hint={t.people.contactHint}
-        error={tried && !phone && !email ? t.people.contactWrong : undefined}
+        error={tried && !email ? t.people.contactWrong : undefined}
       />
       <div className="flex flex-col gap-4">
         <p className="type-label-small text-foreground">{t.people.rolesOptional}</p>

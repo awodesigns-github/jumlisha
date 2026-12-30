@@ -24,7 +24,7 @@ export function SignInScreen() {
   const next = safeNext(params.get('next'));
   const [login, setLogin] = useState('');
   const [password, setPassword] = useState('');
-  const [challenge, setChallenge] = useState<{ challengeId: string; phoneEnd: string } | null>(null);
+  const [challenge, setChallenge] = useState<{ challengeId: string; sentTo: string } | null>(null);
   const { busy, failure, setFailure, run } = useAction();
   const [done, setDone] = useState(false);
 
@@ -42,7 +42,7 @@ export function SignInScreen() {
         setMe(result.me);
         setDone(true);
       } else {
-        setChallenge({ challengeId: result.challengeId, phoneEnd: result.phoneEnd });
+        setChallenge({ challengeId: result.challengeId, sentTo: result.sentTo });
       }
     });
   };
@@ -51,7 +51,7 @@ export function SignInScreen() {
     return (
       <CodeStep
         title={t.signIn.checkTitle}
-        intro={fill(t.code.newDevice, { end: challenge.phoneEnd })}
+        intro={fill(t.code.newDevice, { to: challenge.sentTo })}
         onCheck={async (code) => {
           const signedIn = await api.signInCode({ challengeId: challenge.challengeId, code });
           setMe(signedIn);
@@ -59,7 +59,7 @@ export function SignInScreen() {
         }}
         onResend={async () => {
           const result = await api.signIn({ login: login.trim(), password, deviceId: deviceId() });
-          if (result.status === 'needs_code') setChallenge({ challengeId: result.challengeId, phoneEnd: result.phoneEnd });
+          if (result.status === 'needs_code') setChallenge({ challengeId: result.challengeId, sentTo: result.sentTo });
         }}
         onBack={() => {
           setChallenge(null);

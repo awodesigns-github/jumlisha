@@ -1,10 +1,14 @@
 import { Outlet, createBrowserRouter, RouterProvider } from 'react-router';
 import { TextProvider } from '../ui/text';
 import { Toaster } from '../ui/toast';
+import { BarcodeScreen } from './barcode';
+import { CategoriesScreen } from './categories';
 import { HomeScreen } from './home';
 import { InviteScreen } from './invite';
 import { LockedScreen } from './locked';
 import { PeopleScreen } from './people';
+import { NewProductScreen } from './product-new';
+import { ProductScreen, ProductsScreen } from './products';
 import { RegisterScreen, SetupScreen } from './register';
 import { RolesScreen } from './roles';
 import { SessionProvider } from './session';
@@ -19,7 +23,7 @@ function Root() {
   );
 }
 
-/** The phase 1 addresses from docs/flows.md, and a simple start screen. */
+/** The addresses from docs/flows.md built so far, and a simple start screen. */
 const router = createBrowserRouter(
   [
     {
@@ -33,6 +37,11 @@ const router = createBrowserRouter(
         { path: '/invite/:token', element: <InviteScreen /> },
         { path: '/people', element: <PeopleScreen /> },
         { path: '/roles', element: <RolesScreen /> },
+        { path: '/products', element: <ProductsScreen /> },
+        { path: '/products/new', element: <NewProductScreen /> },
+        { path: '/products/:id', element: <ProductScreen /> },
+        { path: '/products/:id/barcode', element: <BarcodeScreen /> },
+        { path: '/categories', element: <CategoriesScreen /> },
         { path: '*', element: <HomeScreen /> },
       ],
     },
