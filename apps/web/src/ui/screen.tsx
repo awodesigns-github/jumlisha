@@ -94,9 +94,9 @@ export function AppScreen({ title, back, aside, children, actions, panel, initia
         </NavLink>
         <RailItem to="/products" label={t.common.products} icon={<Package size={24} aria-hidden />} also="/categories" />
         {canSeePeople && <RailItem to="/people" label={t.common.people} icon={<Users size={24} aria-hidden />} also="/roles" />}
-        <NavLink to="/" className="mt-auto flex flex-col items-center gap-2">
+        <NavLink to="/settings" className="mt-auto flex flex-col items-center gap-2">
           <span className="shape type-label-small flex size-40 items-center justify-center bg-muted text-foreground">{initials}</span>
-          <span className="sr-only">{t.common.home}</span>
+          <span className="sr-only">{t.settings.title}</span>
         </NavLink>
       </nav>
       <div className="flex min-w-0 flex-1 flex-col">

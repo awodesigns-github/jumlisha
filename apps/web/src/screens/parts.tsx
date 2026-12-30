@@ -1,4 +1,4 @@
-import { PASSWORD_MIN_LENGTH, ROLES, can, type Right, type Role } from '@jumlisha/shared';
+import { CODE_AGAIN_SECONDS, PASSWORD_MIN_LENGTH, ROLES, can, type Right, type Role } from '@jumlisha/shared';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Button, TextButton } from '../ui/button';
 import { CodeInput } from '../ui/code-input';
@@ -37,26 +37,34 @@ export function useAction() {
   return { busy, failure, setFailure, run };
 }
 
-/** How long before a new code may be asked for. Not in the contract; see the report. */
-const RESEND_SECONDS = 60;
+/** Seconds left until `retryAt`, at least 1. */
+function secondsUntil(retryAt: string): number {
+  return Math.max(1, Math.ceil((new Date(retryAt).getTime() - Date.now()) / 1000));
+}
+
+/** "0:42", or "1:05" for a longer wait. */
+function waitText(seconds: number): string {
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+}
 
 interface CodeStepProps {
   title: string;
   intro: string;
   /** Resolves when the code is right. */
   onCheck: (code: string) => Promise<unknown>;
+  /** POST /api/codes/again for the same challenge. Refused with too_many_codes and retryAt inside the minute. */
   onResend: () => Promise<unknown>;
   onBack: () => void;
   backLabel: string;
   extra?: ReactNode;
 }
 
-/** Screens 1.4, 1.10 and 1.11: six numbers from an SMS. */
+/** Screens 1.4, 1.10, 1.11, 1.30 and 1.31: six numbers from an email, and a new code after 60 seconds. */
 export function CodeStep({ title, intro, onCheck, onResend, onBack, backLabel, extra }: CodeStepProps) {
   const { t } = useText();
   const [code, setCode] = useState('');
-  const [wait, setWait] = useState(RESEND_SECONDS);
-  const { busy, failure, run } = useAction();
+  const [wait, setWait] = useState(CODE_AGAIN_SECONDS);
+  const { busy, failure, setFailure, run } = useAction();
 
   useEffect(() => {
     if (wait <= 0) return;
@@ -67,15 +75,23 @@ export function CodeStep({ title, intro, onCheck, onResend, onBack, backLabel, e
   const check = () => {
     if (code.length === 6 && !busy) void run(() => onCheck(code));
   };
+  const [sending, setSending] = useState(false);
   const resend = async () => {
-    const done = await run(async () => {
+    if (sending) return;
+    setSending(true);
+    setFailure(null);
+    try {
       await onResend();
-      return true;
-    });
-    if (done) {
       setCode('');
-      setWait(RESEND_SECONDS);
+      setWait(CODE_AGAIN_SECONDS);
       say(t.code.sentAgain);
+    } catch (error) {
+      const refused = asFailure(error);
+      // Asked too soon: the server says when, and the wait starts again from there.
+      if (refused.code === 'too_many_codes' && refused.retryAt) setWait(secondsUntil(refused.retryAt));
+      setFailure(refused);
+    } finally {
+      setSending(false);
     }
   };
 
@@ -98,9 +114,9 @@ export function CodeStep({ title, intro, onCheck, onResend, onBack, backLabel, e
       <ErrorNotice failure={failure} />
       <CodeInput value={code} onChange={setCode} label={t.fields.code} invalid={failure?.code === 'wrong_code'} />
       {wait > 0 ? (
-        <p className="type-body text-muted-foreground">{fill(t.code.resendIn, { time: `0:${String(wait).padStart(2, '0')}` })}</p>
+        <p className="type-body text-muted-foreground">{fill(t.code.resendIn, { time: waitText(wait) })}</p>
       ) : (
-        <TextButton onClick={() => void resend()} disabled={busy}>
+        <TextButton onClick={() => void resend()} disabled={busy || sending}>
           {t.code.resend}
         </TextButton>
       )}

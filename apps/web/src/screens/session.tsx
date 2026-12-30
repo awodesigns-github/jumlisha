@@ -95,7 +95,7 @@ export function useSession(): Session {
 }
 
 /** Screens a signed-out person may see. The idle lock leaves them alone. */
-const OPEN = ['/sign-in', '/register', '/setup', '/locked', '/invite/'];
+const OPEN = ['/sign-in', '/register', '/setup', '/locked', '/invite/', '/forgot'];
 
 /** Locks after 5 minutes without a touch. The server ends nothing; unlocking asks for the password again. */
 function IdleLock() {

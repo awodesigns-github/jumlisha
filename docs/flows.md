@@ -1,6 +1,6 @@
 # The 17 journeys
 
-Codes match the sections of the prototype. Numbers such as 4.3 are screens in the designs. PRD codes are product requirements. Addresses are suggestions.
+Codes and links go by email in the MVP (Joseph, 30 December 2026); SMS comes later. Codes match the sections of the prototype. Numbers such as 4.3 are screens in the designs. PRD codes are product requirements. Addresses are suggestions.
 
 This list is final since 30 December 2026. On 31 December 2026 Joseph added C3, and asked for its screens to be drawn in the designs.
 
@@ -29,11 +29,11 @@ Stage 3 is the first live shop. Nothing new is built for it except fixes.
 
 ## How each journey runs
 
-**A1.** Name, phone, optional email → 6 digit SMS code → password → business name and kind → one product → practice sale. Practice sales carry `is_practice = true` and never touch stock, money or reports.
+**A1.** Name, email, optional phone → 6 digit code by email → password → business name (supermarkets only, so the kind is not asked) → one product → practice sale. Practice sales carry `is_practice = true` and never touch stock, money or reports.
 
-**C1.** The link opens the invitation. No account: SMS code, password, in. Has an account: sign in, accept. Manager or owner role: the person waits until an owner confirms with their password. More than one business: choose one after signing in.
+**C1.** The link opens the invitation. No account: a code by email, password, in. Has an account: sign in, accept. Manager or owner role: the person waits until an owner confirms with their password. More than one business: choose one after signing in.
 
-**C2.** Phone or email, and password. A new device asks for an SMS code. After 5 idle minutes the till locks and keeps the open sale. "Not you?" signs in another person; the open sale is parked first.
+**C2.** Phone or email, and password. A new device asks for a code, sent by email. After 5 idle minutes the till locks and keeps the open sale. "Not you?" signs in another person; the open sale is parked first.
 
 **C3.** Forgot password: email or phone → a code by email → new password → in, and every other device is signed out. The answer never says whether the account exists. A new code can be asked for after 60 seconds. An invitation can be declined without an account. "Sign out everywhere" is in the person's own settings.
 

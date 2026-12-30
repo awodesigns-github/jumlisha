@@ -74,7 +74,7 @@ export function RegisterScreen() {
           setStep({ name: 'password', challengeId: step.challengeId, code });
         }}
         onResend={async () => {
-          const sent = await start();
+          const sent = await api.codeAgain({ challengeId: step.challengeId });
           setStep({ name: 'code', challengeId: sent.challengeId, sentTo: sent.sentTo });
         }}
         onBack={() => setStep({ name: 'details' })}

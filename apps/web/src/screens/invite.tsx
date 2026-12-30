@@ -14,7 +14,8 @@ import { useSession } from './session';
 type Step = { name: 'intro' } | { name: 'details' } | { name: 'code'; challengeId: string; sentTo: string } | { name: 'password'; challengeId: string; code: string };
 
 /**
- * C1: screens 1.15 to 1.18. Seen before sign-in, so it names the business and the roles, never a person.
+ * C1: screens 1.15 to 1.18, and C3 declining, 1.34 and 1.35. Seen before sign-in, so it names the
+ * business and the roles, never a person. Declining needs no account.
  * Waiting for an owner (1.17) and choosing a business (1.19) are shown by the start screen after this.
  */
 export function InviteScreen() {
@@ -28,6 +29,7 @@ export function InviteScreen() {
   const [fullName, setFullName] = useState('');
   const [phone, setPhone] = useState('');
   const [tried, setTried] = useState(false);
+  const [declined, setDeclined] = useState(false);
   const { busy, failure, run } = useAction();
 
   const load = () => {
@@ -36,6 +38,21 @@ export function InviteScreen() {
   };
   useEffect(load, [token]);
 
+  if (declined) {
+    return (
+      <AuthScreen
+        title={t.invite.declinedTitle}
+        intro={t.invite.declinedIntro}
+        actions={
+          <Button variant="secondary" wide onClick={() => void navigate('/sign-in')}>
+            {t.common.signIn}
+          </Button>
+        }
+      >
+        <Notice title={t.invite.endedNoticeTitle} detail={t.invite.endedNoticeDetail} icon={<User size={24} aria-hidden />} />
+      </AuthScreen>
+    );
+  }
   if (loadFailure?.code === 'invitation_used' || loadFailure?.code === 'invitation_expired') {
     return (
       <AuthScreen
@@ -82,6 +99,27 @@ export function InviteScreen() {
     await signedIn;
     await navigate('/', { replace: true });
   };
+  // Not now leaves the link working until it ends. Decline ends it at once.
+  const notNow = (
+    <Button variant="secondary" wide disabled={busy} onClick={() => void navigate(me ? '/' : '/sign-in')}>
+      {t.invite.notNow}
+    </Button>
+  );
+  const decline = (
+    <Button
+      variant="quiet"
+      wide
+      disabled={busy}
+      onClick={() =>
+        void run(async () => {
+          await api.declineInvitation(token);
+          setDeclined(true);
+        })
+      }
+    >
+      {t.invite.decline}
+    </Button>
+  );
 
   if (view.hasAccount) {
     if (!me) {
@@ -90,11 +128,16 @@ export function InviteScreen() {
           title={fill(t.invite.joinQuestion, { business: view.businessName })}
           intro={fill(t.invite.invitedAs, { roles })}
           actions={
-            <Button variant="primary" wide onClick={() => void navigate(`/sign-in?next=${encodeURIComponent(`/invite/${token}`)}`)}>
-              {t.common.signIn}
-            </Button>
+            <>
+              <Button variant="primary" wide onClick={() => void navigate(`/sign-in?next=${encodeURIComponent(`/invite/${token}`)}`)}>
+                {t.common.signIn}
+              </Button>
+              {notNow}
+              {decline}
+            </>
           }
         >
+          <ErrorNotice failure={failure} />
           <Notice title={t.invite.hasAccountTitle} detail={t.invite.hasAccountDetail} icon={<User size={24} aria-hidden />} />
           {rights}
         </AuthScreen>
@@ -109,9 +152,8 @@ export function InviteScreen() {
             <Button variant="primary" wide disabled={busy} onClick={() => void run(() => joined(api.acceptInvitation(token).then(setMe)))}>
               {t.invite.accept}
             </Button>
-            <Button variant="secondary" wide onClick={() => void navigate('/')}>
-              {t.invite.decline}
-            </Button>
+            {notNow}
+            {decline}
           </>
         }
       >
@@ -136,7 +178,7 @@ export function InviteScreen() {
           setStep({ name: 'password', challengeId: step.challengeId, code });
         }}
         onResend={async () => {
-          const sent = await start();
+          const sent = await api.codeAgain({ challengeId: step.challengeId });
           setStep({ name: 'code', challengeId: sent.challengeId, sentTo: sent.sentTo });
         }}
         onBack={() => setStep({ name: 'details' })}
@@ -211,15 +253,15 @@ export function InviteScreen() {
       intro={fill(t.invite.invitedAs, { roles })}
       actions={
         <>
-          <Button variant="primary" wide onClick={() => setStep({ name: 'details' })}>
+          <Button variant="primary" wide disabled={busy} onClick={() => setStep({ name: 'details' })}>
             {t.invite.create}
           </Button>
-          <Button variant="quiet" wide onClick={() => void navigate('/sign-in')}>
-            {t.invite.notForMe}
-          </Button>
+          {notNow}
+          {decline}
         </>
       }
     >
+      <ErrorNotice failure={failure} />
       {rights}
     </AuthScreen>
   );

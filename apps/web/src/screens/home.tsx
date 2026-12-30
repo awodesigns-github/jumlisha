@@ -175,6 +175,7 @@ function Home({ me, current }: { me: Me; current: CurrentBusiness }) {
         {mayArrange && <CardRow title={t.categories.title} detail={t.categories.intro} onClick={() => void navigate('/categories')} />}
         {mayInvite && <CardRow title={t.people.title} detail={t.people.add} onClick={() => void navigate('/people')} />}
         {mayInvite && <CardRow title={t.roles.title} detail={t.roles.intro} onClick={() => void navigate('/roles')} />}
+        <CardRow title={t.settings.title} detail={t.settings.homeDetail} onClick={() => void navigate('/settings')} />
         {me.businesses.length > 1 && (
           <CardRow
             title={t.home.switchBusiness}

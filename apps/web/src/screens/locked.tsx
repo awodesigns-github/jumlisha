@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Navigate, useNavigate } from 'react-router';
-import { Button } from '../ui/button';
+import { Button, TextButton } from '../ui/button';
 import { PasswordField } from '../ui/field';
 import { AuthScreen } from '../ui/screen';
 import { fill, useText } from '../ui/text';
@@ -67,6 +67,7 @@ export function LockedScreen() {
         onChange={(event) => setPassword(event.target.value)}
         invalid={failure?.code === 'wrong_sign_in'}
       />
+      <TextButton onClick={() => void navigate('/forgot')}>{t.signIn.forgot}</TextButton>
     </AuthScreen>
   );
 }
