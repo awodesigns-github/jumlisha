@@ -10,9 +10,13 @@
  *   online, and after a product is added or changed on this device (keepProduct).
  * - Cost is never kept on the device. The server leaves it out for people who may not see it, and the
  *   device is shared by people with different rights. Screens that show cost read the product from the server.
+ * - A page is saved only if its businessId is the copy's business. Otherwise it is dropped and the pull
+ *   starts over once; the session is then changing business, and chooseProductCopy follows it.
+ * - Categories are kept the same way (whole list from GET /api/categories, in the same database), refreshed
+ *   on open, when back online, after a product is kept, and when a screen calls load after a change.
  * - The search index is built in memory each time the list changes, not on each letter (product-search.ts).
  */
-import type { BarcodeFound, Product, Variant } from '@jumlisha/shared';
+import type { BarcodeFound, Category, Product, Variant } from '@jumlisha/shared';
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
 import { api, ApiFailure, asFailure } from '../screens/api';
 import { useSession } from '../screens/session';
@@ -35,21 +39,33 @@ interface Copy {
   pulling: Promise<void> | null;
   /** A refresh was asked for while one ran: run once more after it. */
   again: boolean;
+  /** In position order. Undefined until the device or the server gave them. */
+  categories: Category[] | undefined;
+  categoriesFailure: ApiFailure | null;
+  categoriesPulling: Promise<void> | null;
 }
+
+/** The server answered for another business than the copy's. */
+class OtherBusiness extends Error {}
 
 interface Snapshot {
   businessId: string | null;
   products: Product[] | undefined;
   failure: ApiFailure | null;
+  categories: Category[] | undefined;
+  categoriesFailure: ApiFailure | null;
 }
 
 let copy: Copy | null = null;
-let snapshot: Snapshot = { businessId: null, products: undefined, failure: null };
+const EMPTY: Snapshot = { businessId: null, products: undefined, failure: null, categories: undefined, categoriesFailure: null };
+let snapshot: Snapshot = EMPTY;
 const listeners = new Set<() => void>();
 const byName = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
 
 function emit(): void {
-  snapshot = copy ? { businessId: copy.businessId, products: copy.list, failure: copy.failure } : { businessId: null, products: undefined, failure: null };
+  snapshot = copy
+    ? { businessId: copy.businessId, products: copy.list, failure: copy.failure, categories: copy.categories, categoriesFailure: copy.categoriesFailure }
+    : EMPTY;
   listeners.forEach((listener) => listener());
 }
 
@@ -106,9 +122,10 @@ async function readDevice(c: Copy): Promise<void> {
   c.db = await openDb(c.businessId);
   if (!c.db) return;
   const change = c.db.transaction(['product', 'meta']);
-  const [products, cursor] = await Promise.all([
+  const [products, cursor, categories] = await Promise.all([
     result(change.objectStore('product').getAll() as IDBRequest<Product[]>),
     result(change.objectStore('meta').get('cursor') as IDBRequest<string | undefined>),
+    result(change.objectStore('meta').get('categories') as IDBRequest<Category[] | undefined>),
   ]);
   if (copy !== c) {
     c.db.close();
@@ -116,7 +133,10 @@ async function readDevice(c: Copy): Promise<void> {
   }
   products.forEach((product) => c.byId.set(product.id, product));
   c.cursor = cursor ?? null;
+  // What came from the server while the device was read is newer.
+  if (categories && !c.categories) c.categories = categories;
   if (c.cursor !== null) setList(c);
+  else emit();
 }
 
 // ---- The copy ----
@@ -146,6 +166,7 @@ async function pull(c: Copy): Promise<void> {
   for (;;) {
     const page = await api.productPage(c.cursor ?? undefined);
     if (copy !== c) return;
+    if (page.businessId !== c.businessId) throw new OtherBusiness();
     const products = page.products.map(withoutCost).filter((product) => isNewer(c, product));
     // On the device first, with its cursor, then in memory.
     await write(c, products, page.removed, page.cursor);
@@ -167,9 +188,16 @@ function refresh(c: Copy): Promise<void> {
   }
   c.pulling = (async () => {
     try {
+      let tries = 0;
       do {
         c.again = false;
-        await pull(c);
+        try {
+          await pull(c);
+        } catch (error) {
+          // Dropped, nothing saved. Start over once; a second time it is a fault.
+          if (!(error instanceof OtherBusiness) || ++tries > 1) throw error;
+          c.again = true;
+        }
       } while (c.again && copy === c);
     } catch (error) {
       if (copy === c) {
@@ -182,6 +210,35 @@ function refresh(c: Copy): Promise<void> {
     }
   })();
   return c.pulling;
+}
+
+/** Asks the server for the categories, and keeps them on the device. */
+function refreshCategories(c: Copy): Promise<void> {
+  c.categoriesPulling ??= (async () => {
+    try {
+      const categories = [...(await api.categories())].sort((a, b) => a.position - b.position);
+      if (copy !== c) return;
+      c.categories = categories;
+      c.categoriesFailure = null;
+      emit();
+      await c.ready;
+      if (c.db && copy === c) {
+        const change = c.db.transaction('meta', 'readwrite');
+        const saved = done(change);
+        change.objectStore('meta').put(categories, 'categories');
+        await saved;
+      }
+    } catch (error) {
+      if (copy === c) {
+        c.categoriesFailure = asFailure(error);
+        emit();
+      }
+      throw error;
+    } finally {
+      c.categoriesPulling = null;
+    }
+  })();
+  return c.categoriesPulling;
 }
 
 const quietly = (work: Promise<void>) => void work.catch(() => undefined);
@@ -209,18 +266,35 @@ export function chooseProductCopy(businessId: string | null): void {
   copy = null;
   old?.db?.close();
   if (businessId !== null) {
-    const c: Copy = { businessId, db: null, ready: Promise.resolve(), byId: new Map(), cursor: null, list: undefined, failure: null, pulling: null, again: false };
+    const c: Copy = {
+      businessId,
+      db: null,
+      ready: Promise.resolve(),
+      byId: new Map(),
+      cursor: null,
+      list: undefined,
+      failure: null,
+      pulling: null,
+      again: false,
+      categories: undefined,
+      categoriesFailure: null,
+      categoriesPulling: null,
+    };
     copy = c;
     c.ready = readDevice(c).catch(() => undefined);
     void askLastingStorage();
     quietly(refresh(c));
+    quietly(refreshCategories(c));
   }
   emit();
 }
 
 if (typeof window !== 'undefined') {
   addEventListener('online', () => {
-    if (copy) quietly(refresh(copy));
+    if (copy) {
+      quietly(refresh(copy));
+      quietly(refreshCategories(copy));
+    }
   });
 }
 
@@ -243,6 +317,8 @@ export function keepProduct(product: Product): void {
   setList(c);
   quietly(c.ready.then(() => write(c, [kept], [])));
   quietly(refresh(c));
+  // A category's product count may have changed.
+  quietly(refreshCategories(c));
 }
 
 /** The products of the session's business, from the device first and the server after. Same shape as before. */
@@ -256,6 +332,19 @@ export function useProducts() {
     if (copy) await refresh(copy).catch(() => undefined);
   }, []);
   return { products: mine ? seen.products : undefined, failure: mine ? seen.failure : null, load };
+}
+
+/** The categories of the session's business, in position order, from the device first. Same shape as before. */
+export function useCategories() {
+  const { me } = useSession();
+  const businessId = me?.current?.id ?? null;
+  useEffect(() => chooseProductCopy(businessId), [businessId]);
+  const seen = useSyncExternalStore(subscribe, () => snapshot);
+  const mine = businessId !== null && seen.businessId === businessId;
+  const load = useCallback(async () => {
+    if (copy) await refreshCategories(copy).catch(() => undefined);
+  }, []);
+  return { categories: mine ? seen.categories : undefined, failure: mine ? seen.categoriesFailure : null, load };
 }
 
 /** Who has this barcode, or null when nobody does. Looks on the device first. `code` as readBarcode returns it. Throws ApiFailure. */
