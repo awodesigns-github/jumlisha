@@ -24,6 +24,6 @@ app.use(cookieParser());
 if (process.env.TRUST_PROXY) app.set('trust proxy', Number(process.env.TRUST_PROXY));
 // The website has another address than the server when both are hosted.
 if (process.env.WEB_ORIGIN) app.enableCors({ origin: process.env.WEB_ORIGIN });
-if (!settings.logMessages) console.warn('No SMS provider is set up yet: codes and invitation links cannot be sent.');
+if (!settings.mail && !settings.logMessages) console.warn('No email server (SMTP_URL) is set up: codes and invitation links cannot be sent.');
 app.enableShutdownHooks();
 await app.listen(Number(process.env.PORT ?? 3300), process.env.HOST ?? '127.0.0.1');

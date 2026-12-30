@@ -2,12 +2,12 @@ import { Controller, Get, Inject, Query } from '@nestjs/common';
 import { normalisePhone } from '@jumlisha/shared';
 import { fail } from '../common/errors.js';
 import { Public } from '../auth/session.js';
-import { OutboxSms, type OutboxMessage } from './sms.js';
+import { MessageSender, type OutboxMessage } from './messages.js';
 
 /** Tests read codes and links here. Only with SMS_OUTBOX=1, which production refuses. */
 @Controller('test/outbox')
 export class OutboxController {
-  constructor(@Inject(OutboxSms) private readonly outbox: OutboxSms) {}
+  constructor(@Inject(MessageSender) private readonly outbox: MessageSender) {}
 
   @Public()
   @Get()

@@ -9,8 +9,10 @@ import { settings } from './settings.js';
 import { HealthController } from './health.controller.js';
 import { InvitationsController } from './invitations/invitations.controller.js';
 import { PeopleController } from './people/people.controller.js';
-import { OutboxController } from './sms/outbox.controller.js';
-import { OutboxSms, SMS_SENDER } from './sms/sms.js';
+import { CategoriesController } from './products/categories.controller.js';
+import { ProductsController } from './products/products.controller.js';
+import { OutboxController } from './messages/outbox.controller.js';
+import { MessageSender } from './messages/messages.js';
 import { TrialSalesController } from './trial/trial-sales.controller.js';
 
 
@@ -20,12 +22,11 @@ const trial = process.env.OFFLINE_TRIAL === '1' ? [TrialSalesController] : [];
 const outbox = settings.outbox ? [OutboxController] : [];
 
 @Module({
-  controllers: [HealthController, AuthController, InvitationsController, PeopleController, ...trial, ...outbox],
+  controllers: [HealthController, AuthController, InvitationsController, PeopleController, CategoriesController, ProductsController, ...trial, ...outbox],
   providers: [
     Database,
     AuthService,
-    OutboxSms,
-    { provide: SMS_SENDER, useExisting: OutboxSms },
+    MessageSender,
     { provide: APP_GUARD, useClass: SessionGuard },
     { provide: APP_FILTER, useClass: ApiErrorFilter },
   ],

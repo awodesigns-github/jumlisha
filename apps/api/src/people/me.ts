@@ -7,7 +7,7 @@ import { enterBusiness } from '../database.js';
  * database. It is only used if the person is active in it.
  */
 export async function readMe(db: pg.PoolClient, personId: string, businessId: string | null): Promise<Me> {
-  const { rows: people } = await db.query<{ id: string; full_name: string; phone: string; email: string | null; language: Language }>(
+  const { rows: people } = await db.query<{ id: string; full_name: string; phone: string | null; email: string | null; language: Language }>(
     'select * from person_profile($1)',
     [personId],
   );
@@ -32,7 +32,7 @@ export async function readMe(db: pg.PoolClient, personId: string, businessId: st
     };
   }
   return {
-    person: { id: person.id, fullName: person.full_name, phone: person.phone, email: person.email, language: person.language },
+    person: { id: person.id, fullName: person.full_name, phone: person.phone, email: person.email ?? '', language: person.language },
     businesses: active.map((row) => ({ id: row.id, name: row.name, roles: row.roles })),
     waiting: rows.filter((row) => row.status === 'waiting').map((row) => ({ id: row.id, name: row.name, roles: row.roles })),
     current,

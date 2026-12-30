@@ -16,11 +16,17 @@ const STATUS: Record<ErrorCode, number> = {
   too_many_codes: HttpStatus.TOO_MANY_REQUESTS,
   weak_password: HttpStatus.BAD_REQUEST,
   phone_in_use: HttpStatus.CONFLICT,
+  email_in_use: HttpStatus.CONFLICT,
   invitation_used: HttpStatus.GONE,
   invitation_expired: HttpStatus.GONE,
   not_allowed: HttpStatus.FORBIDDEN,
   not_signed_in: HttpStatus.UNAUTHORIZED,
   invalid: HttpStatus.BAD_REQUEST,
+  barcode_invalid: HttpStatus.BAD_REQUEST,
+  barcode_in_use: HttpStatus.CONFLICT,
+  category_name_in_use: HttpStatus.CONFLICT,
+  default_category: HttpStatus.CONFLICT,
+  not_found: HttpStatus.NOT_FOUND,
   server_fault: HttpStatus.INTERNAL_SERVER_ERROR,
 };
 
@@ -32,6 +38,14 @@ export class ApiException extends HttpException {
   ) {
     super(body, status);
   }
+}
+
+/** A person row broke a unique rule: the email or the phone is already someone's. */
+export function takenRefusal(error: unknown): never {
+  const failure = error as { code?: string; constraint?: string };
+  if (failure.code === '23505' && failure.constraint === 'person_email_key') throw fail('email_in_use');
+  if (failure.code === '23505' && failure.constraint === 'person_phone_key') throw fail('phone_in_use');
+  throw error;
 }
 
 export const fail = (code: ErrorCode, status?: number): ApiException => new ApiException({ code }, status);

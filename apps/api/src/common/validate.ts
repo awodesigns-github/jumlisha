@@ -34,6 +34,11 @@ export function email(value: unknown): string {
   return normal;
 }
 
+/** Absent, null or empty is no phone. */
+export function optionalPhone(value: unknown): string | null {
+  return value === undefined || value === null || value === '' ? null : phone(value);
+}
+
 /** A phone number or an email, in the form they are stored in. */
 export function contact(value: unknown): string {
   if (typeof value !== 'string') throw fail('invalid');

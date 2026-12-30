@@ -6,13 +6,13 @@ import {
 import type { Response } from 'express';
 import type pg from 'pg';
 import { Database, enterBusiness } from '../database.js';
-import { fail } from '../common/errors.js';
+import { fail, takenRefusal } from '../common/errors.js';
 import * as check from '../common/validate.js';
 import { AuthService } from '../auth/auth.service.js';
 import { hashPassword, isStrongPassword, newToken, sha256 } from '../auth/secrets.js';
 import { Address, type Auth, Public, Session, inBusiness, startSession } from '../auth/session.js';
 import { addDevice, audit, readMe } from '../people/me.js';
-import { SMS_SENDER, type SmsSender, smsText } from '../sms/sms.js';
+import { MessageSender, isEmail, messageText } from '../messages/messages.js';
 import { settings } from '../settings.js';
 
 interface Found {
@@ -31,8 +31,8 @@ interface InvitationPayload {
   invitationId: string;
   fullName: string;
   language: Language;
-  phone: string;
-  email: string | null;
+  phone: string | null;
+  email: string;
 }
 
 const tokenHash = (token: string): Buffer => {
@@ -45,16 +45,19 @@ export class InvitationsController {
   constructor(
     @Inject(Database) private readonly database: Database,
     @Inject(AuthService) private readonly auth: AuthService,
-    @Inject(SMS_SENDER) private readonly sms: SmsSender,
+    @Inject(MessageSender) private readonly messages: MessageSender,
   ) {}
 
-  /** Sends a link by SMS. A manager invites cashiers and stock keepers only. */
+  /**
+   * Sends a link by email. A phone is refused until SMS comes. A manager invites cashiers and
+   * stock keepers only.
+   */
   @Post()
   @HttpCode(200)
   async invite(@Body() body: unknown, @Session() session: Auth, @Address() address: string | null): Promise<InvitationSent> {
     const business = inBusiness(session);
     const input = check.object(body);
-    const contact = check.contact(input.contact);
+    const contact = check.email(input.contact);
     const roles = check.roles(input.roles, { allowEmpty: false });
     if (!roles.every((role) => canAttach(business.roles, role))) throw fail('not_allowed');
     const isHelper = roles.includes('onboarding_helper');
@@ -89,7 +92,7 @@ export class InvitationsController {
       return { businessName: rows[0]!.name, language: rows[0]!.language };
     });
     const link = `${settings.appUrl}/invite/${token}`;
-    await this.sms.send(contact, smsText(language).invitation(businessName, link));
+    await this.messages.send(contact, messageText(language).invitation(businessName, link));
     return { id, expiresAt: expiresAt.toISOString() };
   }
 
@@ -101,7 +104,7 @@ export class InvitationsController {
     return { businessName: found.business_name, roles: found.roles, hasAccount: found.has_account };
   }
 
-  /** For a contact without an account. An email contact also gives a phone, for the code. */
+  /** For a contact without an account. The code goes to the invited email; a phone is optional. */
   @Public()
   @Post(':token/register')
   @HttpCode(200)
@@ -110,27 +113,28 @@ export class InvitationsController {
     if (found.has_account) {
       // Counted before the answer, as in registering.
       await this.auth.allowCode(null, address);
-      throw fail('phone_in_use');
+      throw fail('email_in_use');
     }
+    // An invitation sent to a phone before email was required waits for SMS.
+    if (!isEmail(found.contact)) throw fail('invalid');
     const input = check.object(body);
-    const isEmail = found.contact.includes('@');
     const payload: InvitationPayload = {
       invitationId: found.id,
       fullName: check.text(input.fullName, 100),
       language: check.language(input.language),
-      phone: isEmail ? check.phone(input.phone) : found.contact,
-      email: isEmail ? found.contact : null,
+      phone: check.optionalPhone(input.phone),
+      email: found.contact,
     };
     // Counted before any answer about accounts, as in registering.
     await this.auth.allowCode(null, address);
-    if (isEmail) {
+    if (payload.phone) {
       const { rows } = await this.database.outside((db) =>
         db.query<{ taken: boolean }>('select person_exists($1, null) as taken', [payload.phone]),
       );
       if (rows[0]!.taken) throw fail('phone_in_use');
     }
-    await this.auth.allowCode(payload.phone, null);
-    return this.auth.sendCode('invitation', payload.phone, payload, address, payload.language, { counted: true });
+    await this.auth.allowCode(payload.email, null);
+    return this.auth.sendCode('invitation', payload.email, payload, address, payload.language, { counted: true });
   }
 
   @Public()
@@ -155,7 +159,7 @@ export class InvitationsController {
       return await this.database.outside(async (db) => {
         const person = await this.auth.checkCode<InvitationPayload>(db, challengeId, code, 'invitation');
         if (person.invitationId !== found.id) throw fail('code_expired');
-        if (!isStrongPassword(password, person.phone)) throw fail('weak_password');
+        if (!isStrongPassword(password, person.phone ?? undefined)) throw fail('weak_password');
         const personId = crypto.randomUUID();
         await db.query('select create_person($1, $2, $3, $4, $5, $6)', [
           personId, person.fullName, person.phone, person.email, person.language, passwordHash,
@@ -166,8 +170,7 @@ export class InvitationsController {
         return readMe(db, personId, businessId);
       });
     } catch (error) {
-      if ((error as { code?: string }).code === '23505') throw fail('phone_in_use');
-      throw error;
+      takenRefusal(error);
     }
   }
 

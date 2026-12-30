@@ -12,6 +12,8 @@ const RIGHTS = {
   see_stock: ['cashier', 'stock_keeper', 'manager', 'owner'],
   change_stock: ['stock_keeper', 'manager', 'owner'],
   add_products: ['stock_keeper', 'manager', 'owner', 'onboarding_helper'],
+  /** Rename, move and delete categories. Adding one goes with add_products. */
+  change_categories: ['stock_keeper', 'manager', 'owner'],
   change_price: ['manager', 'owner'],
   suggest_price: ['onboarding_helper'],
   /** Anywhere. A stock keeper also sees it while receiving a delivery. */
