@@ -1,0 +1,54 @@
+name: Checks
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # This database exists only while the checks run.
+      ADMIN_DATABASE_URL: postgres://postgres:checks-only@127.0.0.1:5432/jumlisha
+      DATABASE_URL: postgres://jumlisha_app:checks-only@127.0.0.1:5432/jumlisha
+    services:
+      db:
+        image: postgres:17-alpine
+        ports: ['5432:5432']
+        env:
+          POSTGRES_DB: jumlisha
+          POSTGRES_PASSWORD: checks-only
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
+          --health-interval 2s
+          --health-retries 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm run build -w @jumlisha/web
+      - run: npm run test:unit
+      - run: npm run db:migrate
+      - run: npm run test:wall
+      - run: npm run build:trials
+      - run: npx playwright install --with-deps webkit
+      - name: Offline and scanning trials
+        env:
+          WEBKIT: '1'
+        run: npm run test:trials
