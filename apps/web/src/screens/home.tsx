@@ -1,0 +1,202 @@
+import { can, type CurrentBusiness, type Me } from '@jumlisha/shared';
+import { Clock, Lock, User } from 'lucide-react';
+import { useEffect, useState, type ReactNode } from 'react';
+import { Navigate, useLocation, useNavigate } from 'react-router';
+import { Button } from '../ui/button';
+import { Notice } from '../ui/notice';
+import { AppScreen, AuthScreen, CardList, CardRow, initialsOf } from '../ui/screen';
+import { fill, useText } from '../ui/text';
+import { api } from './api';
+import { ErrorNotice, rolesText, useAction } from './parts';
+import { useSession } from './session';
+
+/** How often a waiting screen asks again. "This page changes by itself." */
+const ASK_AGAIN_MS = 10_000;
+
+function useAskAgain(active: boolean) {
+  const { refresh } = useSession();
+  useEffect(() => {
+    if (!active) return;
+    const timer = setInterval(() => void refresh(), ASK_AGAIN_MS);
+    return () => clearInterval(timer);
+  }, [active, refresh]);
+}
+
+/**
+ * The gate in front of every signed-in screen: signed out goes to sign-in, locked goes to /locked,
+ * no business yet shows waiting, no role or choose a business.
+ */
+export function SignedIn({ children }: { children: (me: Me, current: CurrentBusiness) => ReactNode }) {
+  const { me, locked } = useSession();
+  const { pathname, search } = useLocation();
+  if (me === undefined) return <div className="min-h-dvh bg-background" />;
+  if (me === null) return <Navigate to={`/sign-in?next=${encodeURIComponent(pathname + search)}`} replace />;
+  if (locked) return <Navigate to="/locked" replace />;
+  if (!me.current) return <NoBusiness me={me} />;
+  return <>{children(me, me.current)}</>;
+}
+
+function NoBusiness({ me }: { me: Me }) {
+  if (me.businesses.length > 0) return <ChooseBusiness me={me} />;
+  if (me.waiting.length > 0) return <Waiting me={me} />;
+  return <NoRole me={me} />;
+}
+
+/** Screen 1.19. Only for people who work in more than one business. */
+function ChooseBusiness({ me, onChosen }: { me: Me; onChosen?: () => void }) {
+  const { t } = useText();
+  const { setMe, signOut } = useSession();
+  const { busy, failure, run } = useAction();
+  const only = me.businesses.length === 1 && !onChosen ? me.businesses[0] : undefined;
+
+  useEffect(() => {
+    if (only) void run(async () => setMe(await api.chooseBusiness({ businessId: only.id })));
+    // Runs once for a single business.
+  }, [only?.id]);
+
+  if (only && !failure) return <div className="min-h-dvh bg-background" />;
+  return (
+    <AuthScreen
+      title={t.business.chooseTitle}
+      intro={t.business.chooseIntro}
+      actions={
+        <Button variant="quiet" wide onClick={() => void signOut()}>
+          {t.common.signOut}
+        </Button>
+      }
+    >
+      <ErrorNotice failure={failure} />
+      <CardList label={t.business.chooseTitle}>
+        {me.businesses.map((business) => (
+          <CardRow
+            key={business.id}
+            title={business.name}
+            detail={rolesText(t, business.roles)}
+            onClick={
+              busy
+                ? undefined
+                : () =>
+                    void run(async () => {
+                      setMe(await api.chooseBusiness({ businessId: business.id }));
+                      onChosen?.();
+                    })
+            }
+          />
+        ))}
+      </CardList>
+    </AuthScreen>
+  );
+}
+
+/** Screen 1.17. Names the business, never the owner. */
+function Waiting({ me }: { me: Me }) {
+  const { t } = useText();
+  const { signOut } = useSession();
+  useAskAgain(true);
+  return (
+    <AuthScreen
+      title={t.business.waitingTitle}
+      actions={
+        <Button variant="secondary" wide onClick={() => void signOut()}>
+          {t.common.signOut}
+        </Button>
+      }
+    >
+      {me.waiting.map((business) => (
+        <Notice
+          key={business.id}
+          title={t.invite.waitingNoticeTitle}
+          detail={fill(t.business.waitingDetail, { business: business.name, roles: rolesText(t, business.roles).toLowerCase() })}
+          icon={<Clock size={24} aria-hidden />}
+        />
+      ))}
+    </AuthScreen>
+  );
+}
+
+/** Screen 1.8. A person without a role can sign in but can do nothing. */
+function NoRole({ me }: { me: Me }) {
+  const { t } = useText();
+  const { signOut } = useSession();
+  useAskAgain(true);
+  return (
+    <AuthScreen
+      title={t.home.noRoleTitle}
+      intro={t.home.noRoleIntro}
+      actions={
+        <Button variant="secondary" wide onClick={() => void signOut()}>
+          {t.common.signOut}
+        </Button>
+      }
+    >
+      <Notice title={fill(t.home.signedInAs, { name: me.person.fullName })} detail={maskPhone(me.person.phone)} icon={<User size={24} aria-hidden />} />
+    </AuthScreen>
+  );
+}
+
+/** 0754 *** 210, as on screen 1.8. */
+export function maskPhone(phone: string): string {
+  const local = phone.startsWith('+255') ? `0${phone.slice(4)}` : phone;
+  return local.length >= 10 ? `${local.slice(0, 4)} *** ${local.slice(-3)}` : local;
+}
+
+/** The simple signed-in start for phase 1. It says what comes next. */
+export function HomeScreen() {
+  return <SignedIn>{(me, current) => <Home me={me} current={current} />}</SignedIn>;
+}
+
+function Home({ me, current }: { me: Me; current: CurrentBusiness }) {
+  const { t } = useText();
+  const { signOut, lock } = useSession();
+  const navigate = useNavigate();
+  const [leaving, setLeaving] = useState(false);
+  const [choosing, setChoosing] = useState(false);
+  const mayInvite = can(current.roles, 'invite_cashier_or_stock_keeper');
+  const first = me.person.fullName.split(' ')[0] ?? '';
+
+  if (current.roles.length === 0) return <NoRole me={me} />;
+  if (choosing) return <ChooseBusiness me={me} onChosen={() => setChoosing(false)} />;
+
+  return (
+    <AppScreen title={current.name} initials={initialsOf(me.person.fullName)} canSeePeople={mayInvite}>
+      <p className="type-section text-foreground">{fill(t.home.greeting, { name: first })}</p>
+      <p className="type-body text-muted-foreground">{fill(t.home.signedInAs, { name: `${me.person.fullName}, ${rolesText(t, current.roles).toLowerCase()}` })}</p>
+      <Notice title={t.home.nextTitle} detail={t.home.nextDetail} />
+      {(mayInvite || me.businesses.length > 1) && (
+        <CardList>
+          {mayInvite && <CardRow title={t.people.title} detail={t.people.add} onClick={() => void navigate('/people')} />}
+          {mayInvite && <CardRow title={t.roles.title} detail={t.roles.intro} onClick={() => void navigate('/roles')} />}
+          {me.businesses.length > 1 && (
+            <CardRow
+              title={t.home.switchBusiness}
+              detail={me.businesses.map((business) => business.name).join(', ')}
+              onClick={() => setChoosing(true)}
+            />
+          )}
+        </CardList>
+      )}
+      <div className="flex flex-col gap-12 md:flex-row">
+        <Button
+          variant="secondary"
+          onClick={() => {
+            lock('/');
+            void navigate('/locked');
+          }}
+        >
+          <Lock size={20} aria-hidden />
+          {t.home.lock}
+        </Button>
+        <Button
+          variant="quiet"
+          disabled={leaving}
+          onClick={() => {
+            setLeaving(true);
+            void signOut().finally(() => navigate('/sign-in'));
+          }}
+        >
+          {t.common.signOut}
+        </Button>
+      </div>
+    </AppScreen>
+  );
+}

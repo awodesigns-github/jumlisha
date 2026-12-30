@@ -1,11 +1,127 @@
-body {
-  margin: 0;
-  padding: var(--space-24);
-  background: var(--background);
-  color: var(--foreground);
-  font: var(--type-body);
+/*
+ * Tailwind mapped onto docs/tokens.css. Every colour, space, corner and type style here points at a token.
+ * The default Tailwind scales are switched off, so a value that is not a token does not exist.
+ */
+@import 'tailwindcss';
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme inline {
+  --color-*: initial;
+  --color-transparent: transparent;
+  --color-background: var(--background);
+  --color-card: var(--card);
+  --color-muted: var(--muted);
+  --color-accent: var(--accent);
+  --color-inverse: var(--inverse);
+  --color-panel: var(--bg-panel);
+  --color-foreground: var(--foreground);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-disabled-foreground: var(--disabled-foreground);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-inverse-foreground: var(--inverse-foreground);
+  --color-on-selected: var(--text-on-selected);
+  --color-on-selected-muted: var(--text-on-selected-muted);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-border-strong: var(--border-strong);
+  --color-border-brand: var(--border-brand);
+  --color-ring: var(--ring);
+  --color-primary: var(--primary);
+  --color-primary-press: var(--primary-press);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-paid-soft: var(--status-paid-soft);
+  --color-paid-text: var(--status-paid-text);
+  --color-attention-soft: var(--status-attention-soft);
+  --color-attention-text: var(--status-attention-text);
+  --color-problem-soft: var(--status-problem-soft);
+  --color-problem-text: var(--status-problem-text);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-overlay: var(--overlay);
+
+  --spacing-*: initial;
+  --spacing-0: var(--space-0);
+  --spacing-2: var(--space-2);
+  --spacing-4: var(--space-4);
+  --spacing-8: var(--space-8);
+  --spacing-12: var(--space-12);
+  --spacing-16: var(--space-16);
+  --spacing-20: var(--space-20);
+  --spacing-24: var(--space-24);
+  --spacing-32: var(--space-32);
+  --spacing-40: var(--space-40);
+  --spacing-48: var(--space-48);
+  --spacing-64: var(--space-64);
+  --spacing-control: var(--size-control);
+  --spacing-control-large: var(--size-control-large);
+  --spacing-tile: var(--size-tile-height);
+  --spacing-row: var(--size-row-height);
+
+  --radius-*: initial;
+  --radius-none: var(--radius-none);
+  --radius-sm: var(--radius-sm);
+  --radius-md: var(--radius-md);
+  --radius-lg: var(--radius-lg);
+  --radius-tight: var(--radius-tight);
+  --radius-round: var(--radius-round);
+  --radius-panel: var(--radius-panel);
+  --radius-full: var(--radius-full);
+
+  --text-*: initial;
+  --font-*: initial;
+  --font-sans: var(--font-sans);
+
+  /* Shadow/Floating in the Figma file. */
+  --shadow-*: initial;
+  --shadow-floating: 0 12px 32px -4px #120e0f2e;
 }
-h1 {
+
+/* Three round corners and one tight one, bottom left, as tokens.css asks. */
+@utility shape {
+  border-radius: var(--radius-round) var(--radius-round) var(--radius-round) var(--radius-tight);
+}
+
+/* Type styles from tokens.css. Letter spacing comes from the Figma text styles of the same name. */
+@utility type-total { font: var(--type-total); }
+@utility type-amount-large { font: var(--type-amount-large); }
+@utility type-amount-medium { font: var(--type-amount-medium); letter-spacing: -0.005em; }
+@utility type-amount-row { font: var(--type-amount-row); }
+@utility type-page { font: var(--type-page); letter-spacing: -0.02em; }
+@utility type-section { font: var(--type-section); letter-spacing: -0.02em; }
+@utility type-card { font: var(--type-card); letter-spacing: -0.003em; }
+@utility type-body-large { font: var(--type-body-large); }
+@utility type-body { font: var(--type-body); }
+@utility type-strong { font: var(--type-strong); }
+@utility type-button { font: var(--type-button); }
+@utility type-button-large { font: var(--type-button-large); }
+@utility type-label-small { font: var(--type-label-small); }
+@utility type-small { font: var(--type-small); }
+
+@layer base {
+  html,
+  body,
+  #root {
+    min-height: 100%;
+  }
+  body {
+    margin: 0;
+    background: var(--background);
+    color: var(--foreground);
+    font: var(--type-body);
+    -webkit-tap-highlight-color: transparent;
+  }
+  :focus-visible {
+    outline: 3px solid var(--ring);
+    outline-offset: 2px;
+  }
+}
+
+/* The bare trial pages from phase 0 keep the look they had. */
+.trial {
+  padding: var(--space-24);
+}
+.trial h1 {
   margin: 0;
   font: var(--type-page);
 }
