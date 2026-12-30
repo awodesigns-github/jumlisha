@@ -25,6 +25,12 @@ export interface Auth {
   deviceId: string;
   /** The business of the session, with roles read from the database on this request. */
   business: { id: string; roles: Role[] } | null;
+  /**
+   * The session's business when the person is no longer active there, or the device was removed.
+   * Never a way in: only receiving sales made before (rules, Working without internet 7) reads it,
+   * and checks again what is allowed.
+   */
+  formerBusinessId: string | null;
 }
 
 export type AuthedRequest = Request & { auth?: Auth; tokenHash?: Buffer };
@@ -75,10 +81,13 @@ export class SessionGuard implements CanActivate {
     );
     const session = rows[0];
     if (!session) return undefined;
-    const auth: Auth = { sessionId: session.id, personId: session.person_id, deviceId: session.device_id, business: null };
+    const auth: Auth = {
+      sessionId: session.id, personId: session.person_id, deviceId: session.device_id, business: null, formerBusinessId: null,
+    };
     if (session.business_id) {
       const roles = await this.database.inBusiness(session.business_id, (db) => currentRoles(db, auth.personId, auth.deviceId));
       if (roles) auth.business = { id: session.business_id, roles };
+      else auth.formerBusinessId = session.business_id;
     }
     return auth;
   }

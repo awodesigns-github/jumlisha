@@ -1,12 +1,12 @@
 import { Body, Controller, Get, HttpCode, Inject, Post, Req, Res } from '@nestjs/common';
-import type { CodeSent, Me, SignInResult } from '@jumlisha/shared';
+import type { CodeSent, Me, PasswordResetStarted, SignInResult } from '@jumlisha/shared';
 import type { Response } from 'express';
 import type pg from 'pg';
 import { Database, enterBusiness } from '../database.js';
 import { fail, takenRefusal } from '../common/errors.js';
 import * as check from '../common/validate.js';
 import { addDevice, audit, readMe } from '../people/me.js';
-import { AuthService } from './auth.service.js';
+import { AuthService, type ResetPayload } from './auth.service.js';
 import { hashPassword, isStrongPassword } from './secrets.js';
 import { Address, type Auth, type AuthedRequest, Public, Session, clearSessionCookie, startSession } from './session.js';
 
@@ -185,14 +185,78 @@ export class AuthController {
     });
   }
 
-  private async signedIn(response: Response, personId: string, deviceId: string, address: string | null, outer?: pg.PoolClient): Promise<Me> {
+  // ---- C3 Forgotten password, a new code, signing out everywhere ----
+
+  /** Always the same answer, whether or not the login has an account. */
+  @Public()
+  @Post('password/forgot')
+  @HttpCode(200)
+  async forgot(@Body() body: unknown, @Address() address: string | null): Promise<PasswordResetStarted> {
+    const input = check.object(body);
+    const login = check.login(input.login);
+    const language = check.language(input.language);
+    return { challengeId: await this.auth.startReset(login, language, address) };
+  }
+
+  /** A new password. Every other session of the person ends, and this device becomes known. */
+  @Public()
+  @Post('password/reset')
+  @HttpCode(200)
+  async reset(@Body() body: unknown, @Address() address: string | null, @Res({ passthrough: true }) response: Response): Promise<Me> {
+    const input = check.object(body);
+    const challengeId = check.uuid(input.challengeId);
+    const code = check.code(input.code);
+    const password = check.password(input.password);
+    const deviceId = check.uuid(input.deviceId);
+    if (!isStrongPassword(password)) throw fail('weak_password');
+    const passwordHash = await hashPassword(password);
+    return this.database.outside(async (db) => {
+      const { personId } = await this.auth.checkCode<ResetPayload>(db, challengeId, code, 'reset');
+      // A challenge for a login without an account has a code nobody was sent, so it is never right.
+      if (!personId) throw fail('code_expired');
+      const { rows } = await db.query<{ phone: string | null }>('select phone from person_profile($1)', [personId]);
+      if (!isStrongPassword(password, rows[0]?.phone ?? undefined)) throw fail('weak_password');
+      await db.query('select person_set_password($1, $2)', [personId, passwordHash]);
+      await db.query('select session_end_others($1, null)', [personId]);
+      return this.signedIn(response, personId, deviceId, address, db, 'password_reset');
+    });
+  }
+
+  /** A new code for the same challenge, at most once a minute. */
+  @Public()
+  @Post('codes/again')
+  @HttpCode(200)
+  async codeAgain(@Body() body: unknown, @Address() address: string | null): Promise<CodeSent> {
+    const challengeId = check.uuid(check.object(body).challengeId);
+    return this.auth.codeAgain(challengeId, address);
+  }
+
+  /** Signs the person out on every other device. This session stays. */
+  @Post('sessions/end-others')
+  @HttpCode(204)
+  async endOthers(@Session() session: Auth, @Address() address: string | null): Promise<void> {
+    await this.database.outside(async (db) => {
+      const { rows } = await db.query<{ ended: number }>('select session_end_others($1, $2) as ended', [session.personId, session.sessionId]);
+      if (session.business) {
+        // The session's business, checked by the guard on this request.
+        await enterBusiness(db, session.business.id);
+        await audit(db, {
+          action: 'sessions_ended', personId: session.personId, deviceId: session.deviceId, address, after: { ended: rows[0]!.ended },
+        });
+      }
+    });
+  }
+
+  private async signedIn(
+    response: Response, personId: string, deviceId: string, address: string | null, outer?: pg.PoolClient, action = 'sign_in',
+  ): Promise<Me> {
     const work = async (db: pg.PoolClient) => {
       const businessId = await startSession(db, response, personId, deviceId, null);
       if (businessId) {
         // Read by startSession from the person's own active memberships.
         await enterBusiness(db, businessId);
         await addDevice(db, deviceId);
-        await audit(db, { action: 'sign_in', personId, deviceId, address });
+        await audit(db, { action, personId, deviceId, address });
       }
       return readMe(db, personId, businessId);
     };

@@ -23,6 +23,8 @@ const RIGHTS = {
   import_list: ['manager', 'owner'],
   invite_cashier_or_stock_keeper: ['manager', 'owner'],
   invite_anyone: ['owner'],
+  /** Make a device a till. */
+  set_up_till: ['manager', 'owner'],
   run_business: ['owner'],
 } as const satisfies Record<string, readonly Role[]>;
 

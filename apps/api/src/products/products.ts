@@ -1,5 +1,5 @@
-import type { BaseUnit, Barcode, Category, Product, ProductStatus, Unit, Variant } from '@jumlisha/shared';
-import { readBarcode } from '@jumlisha/shared';
+import type { BaseUnit, Barcode, Category, Product, ProductStatus, Role, Unit, Variant } from '@jumlisha/shared';
+import { can, readBarcode } from '@jumlisha/shared';
 import type pg from 'pg';
 import { ApiException, fail } from '../common/errors.js';
 import type { Auth } from '../auth/session.js';
@@ -85,32 +85,51 @@ interface BarcodeRow {
 }
 
 /**
- * Products of the transaction's business, in the order of `ids`. Ids it does not have are left
- * out. Cost is in the answer only for someone who may see it.
+ * Stock left, for someone who may see stock. Phase 3: the Lead adds these two to Variant in
+ * packages/shared. `stockOnHand` is in base units: pieces, grams or millilitres.
  */
-export async function loadProducts(db: pg.PoolClient, ids: string[], seeCost: boolean): Promise<Product[]> {
+export type VariantWithStock = Variant & { stockOnHand?: number; checkShelf?: boolean };
+
+/**
+ * Products of the transaction's business, in the order of `ids`. Ids it does not have are left
+ * out. Cost is in the answer only for someone who may see it, and stock left only for someone
+ * who may see stock. Variants and units that stopped being sold are left out.
+ */
+export async function loadProducts(db: pg.PoolClient, ids: string[], roles: readonly Role[]): Promise<Product[]> {
   if (ids.length === 0) return [];
-  const [products, variants, units, barcodes] = await Promise.all([
+  const seeCost = can(roles, 'see_cost');
+  const seeStock = can(roles, 'see_stock');
+  const [products, variants, units, barcodes, stock] = await Promise.all([
     db.query<ProductRow>(
       `select id, name, category_id, base_unit, is_counted, low_at, tax_category, status, updated_at
        from product where id = any($1)`,
       [ids],
     ),
     db.query<VariantRow>(
-      `select id, product_id, option_values, price, cost from variant where product_id = any($1) order by position, created_at, id`,
+      `select id, product_id, option_values, price, cost from variant
+       where product_id = any($1) and retired_at is null order by position, created_at, id`,
       [ids],
     ),
     db.query<UnitRow>(
       `select u.id, u.variant_id, u.name, u.contains, u.price from unit u join variant v on v.id = u.variant_id
-       where v.product_id = any($1) order by u.position, u.created_at, u.id`,
+       where v.product_id = any($1) and v.retired_at is null and u.retired_at is null order by u.position, u.created_at, u.id`,
       [ids],
     ),
     db.query<BarcodeRow>(
       `select b.code, b.variant_id, b.unit_id from barcode b join variant v on v.id = b.variant_id
-       where v.product_id = any($1) order by b.created_at, b.code`,
+       left join unit u on u.id = b.unit_id
+       where v.product_id = any($1) and v.retired_at is null and u.retired_at is null order by b.created_at, b.code`,
       [ids],
     ),
+    seeStock
+      ? db.query<{ variant_id: string; on_hand: string }>(
+          `select m.variant_id, sum(m.quantity)::text as on_hand from stock_movement m join variant v on v.id = m.variant_id
+           where v.product_id = any($1) group by m.variant_id`,
+          [ids],
+        )
+      : null,
   ]);
+  const onHand = new Map(stock?.rows.map((row) => [row.variant_id, Number(row.on_hand)]));
   const byId = new Map(products.rows.map((row) => [row.id, row]));
   return ids.flatMap((id) => {
     const row = byId.get(id);
@@ -126,7 +145,15 @@ export async function loadProducts(db: pg.PoolClient, ids: string[], seeCost: bo
       status: row.status,
       variants: variants.rows
         .filter((variant) => variant.product_id === id)
-        .map((variant) => toVariant(variant, units.rows, barcodes.rows, seeCost)),
+        .map((variant): VariantWithStock => {
+          const one: VariantWithStock = toVariant(variant, units.rows, barcodes.rows, seeCost);
+          if (seeStock) {
+            one.stockOnHand = onHand.get(variant.id) ?? 0;
+            // Stock may go below zero: the sale goes ahead and the shelf is checked.
+            one.checkShelf = row.is_counted && one.stockOnHand < 0;
+          }
+          return one;
+        }),
       updatedAt: row.updated_at.toISOString(),
     };
     return [product];
@@ -150,8 +177,8 @@ function toVariant(row: VariantRow, units: UnitRow[], barcodes: BarcodeRow[], se
   return variant;
 }
 
-export async function loadProduct(db: pg.PoolClient, id: string, seeCost: boolean): Promise<Product> {
-  const [product] = await loadProducts(db, [id], seeCost);
+export async function loadProduct(db: pg.PoolClient, id: string, roles: readonly Role[]): Promise<Product> {
+  const [product] = await loadProducts(db, [id], roles);
   if (!product) throw fail('not_found');
   return product;
 }

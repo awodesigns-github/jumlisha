@@ -61,6 +61,10 @@ export interface Variant {
   cost?: number | null;
   barcodes: Barcode[];
   units: Unit[];
+  /** Sum of stock movements, in base units. Only for people who may see stock. */
+  stockOnHand?: number;
+  /** Stock is below zero on a counted product. Only for people who may see stock. */
+  checkShelf?: boolean;
 }
 
 export interface Barcode {

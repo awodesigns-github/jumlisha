@@ -56,6 +56,8 @@ export interface ApiError {
   /** For `barcode_in_use`: the product that has the code. */
   productId?: string;
   productName?: string;
+  /** For a refused sale: approval_needed:<action>, payments, sale_discount, number_used and so on. */
+  reason?: string;
 }
 
 // ---- A1 Register ----
