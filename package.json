@@ -16,6 +16,7 @@
     "test:unit": "vitest run tests/unit",
     "test:wall": "vitest run tests/business-wall",
     "test:people": "vitest run --config tests/people/vitest.config.ts",
+    "test:products": "vitest run --config tests/products/vitest.config.ts",
     "db:up": "docker compose up -d --wait",
     "db:down": "docker compose down",
     "db:migrate": "node --env-file-if-exists=.env scripts/migrate.mjs",

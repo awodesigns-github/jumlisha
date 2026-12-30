@@ -1,21 +1,21 @@
 import { CODE_MINUTES, type CodeSent, type Me } from '@jumlisha/shared';
 import { afterAll, describe, expect, test } from 'vitest';
-import { Client, admin, cleanUp, expectRefused, lastCode, randomPhone, registerOwner, remember, strongPassword, wrongCode } from './helpers.js';
+import { Client, admin, cleanUp, expectRefused, lastCode, lastMessage, randomEmail, randomPhone, registerOwner, remember, strongPassword, wrongCode } from './helpers.js';
 
-// A1 Register: weak and common passwords are refused, codes expire after 10 minutes, and a
-// phone with an account cannot register again.
+// A1 Register: weak and common passwords are refused, codes expire after 10 minutes, and an
+// email or a phone with an account cannot register again. Codes go to the email.
 
 afterAll(cleanUp);
 
-async function start(phone = randomPhone()) {
+async function start(email = randomEmail(), phone = randomPhone()) {
   const client = new Client();
-  const answer = await client.post<CodeSent>('/register/start', { fullName: 'Test Mama Lishe', phone, language: 'sw' });
+  const answer = await client.post<CodeSent>('/register/start', { fullName: 'Test Mama Lishe', email, phone, language: 'sw' });
   expect(answer.status, JSON.stringify(answer.body)).toBe(200);
-  return { client, phone, challengeId: answer.body.challengeId, code: await lastCode(phone) };
+  return { client, email, phone, challengeId: answer.body.challengeId, code: await lastCode(email) };
 }
 
 const finishBody = (challengeId: string, code: string, password: string, deviceId: string) => ({
-  challengeId, code, password, businessName: 'Test Genge', businessKind: 'shop', deviceId,
+  challengeId, code, password, businessName: 'Test Genge', businessKind: 'supermarket', deviceId,
 });
 
 describe('passwords', () => {
@@ -49,10 +49,10 @@ describe('passwords', () => {
   });
 
   test('the password is never stored as typed', async () => {
-    const { client, phone, challengeId, code } = await start();
+    const { client, email, challengeId, code } = await start();
     const password = strongPassword();
     remember((await client.post<Me>('/register/finish', finishBody(challengeId, code, password, client.deviceId))).body);
-    const { rows } = await admin.query<{ password_hash: string }>('select password_hash from person where phone = $1', [phone]);
+    const { rows } = await admin.query<{ password_hash: string }>('select password_hash from person where email = $1', [email]);
     expect(rows[0]!.password_hash).toMatch(/^\$argon2id\$/);
     expect(rows[0]!.password_hash).not.toContain(password);
   });
@@ -71,12 +71,12 @@ describe('codes', () => {
   });
 
   test('an expired code is refused by the check and by finishing, and makes no account', async () => {
-    const { client, phone, challengeId, code } = await start();
+    const { client, email, challengeId, code } = await start();
     // Time cannot be moved on the server, so the stored expiry is moved into the past.
     await admin.query(`update sign_in_code set expires_at = now() - interval '1 second' where id = $1`, [challengeId]);
     expectRefused(await client.post('/codes/check', { challengeId, code }), 410, 'code_expired');
     expectRefused(await client.post('/register/finish', finishBody(challengeId, code, strongPassword(), client.deviceId)), 410, 'code_expired');
-    expect((await admin.query('select from person where phone = $1', [phone])).rowCount).toBe(0);
+    expect((await admin.query('select from person where email = $1', [email])).rowCount).toBe(0);
   });
 
   test('the check does not spend the code, but finishing does, once', async () => {
@@ -103,24 +103,72 @@ describe('codes', () => {
 });
 
 describe('limits on codes', () => {
-  test('a sixth code to one phone within an hour is refused', async () => {
-    const phone = randomPhone();
-    for (let i = 1; i <= 5; i += 1) await start(phone);
+  test('a sixth code to one email within an hour is refused', async () => {
+    const email = randomEmail();
+    for (let i = 1; i <= 5; i += 1) await start(email);
     expectRefused(
-      await new Client().post('/register/start', { fullName: 'Test Mara Nyingi', phone, language: 'en' }),
+      await new Client().post('/register/start', { fullName: 'Test Mara Nyingi', email, language: 'en' }),
       429,
       'too_many_codes',
     );
   });
 });
 
-describe('a phone with an account', () => {
-  test('cannot register again', async () => {
+describe('what registering needs', () => {
+  test('an email is required, a phone is optional', async () => {
+    expectRefused(await new Client().post('/register/start', { fullName: 'Test Bila', phone: randomPhone(), language: 'en' }), 400, 'invalid');
+    expectRefused(await new Client().post('/register/start', { fullName: 'Test Bila', email: 'not-an-email', language: 'en' }), 400, 'invalid');
+    const email = randomEmail();
+    const answer = await new Client().post<CodeSent>('/register/start', { fullName: 'Test Bila Simu', email, language: 'en' });
+    expect(answer.status).toBe(200);
+    // The code went to the email, and the answer shows it only partly.
+    expect((await lastMessage(email)).to).toBe(email);
+    expect(answer.body.sentTo).not.toBe(email);
+    expect(answer.body.sentTo).toContain('@example.test');
+  });
+
+  test('only a supermarket can be registered', async () => {
+    const { client, challengeId, code } = await start();
+    for (const kind of ['mini_market', 'shop', 'cafe']) {
+      const answer = await client.post('/register/finish', { ...finishBody(challengeId, code, strongPassword(), client.deviceId), businessKind: kind });
+      expectRefused(answer, 400, 'invalid');
+    }
+    const done = await client.post<Me>('/register/finish', finishBody(challengeId, code, strongPassword(), client.deviceId));
+    expect(done.status).toBe(200);
+    remember(done.body);
+  });
+});
+
+describe('an email or a phone with an account', () => {
+  test('the email cannot register again, in any case', async () => {
+    const owner = await registerOwner();
+    for (const email of [owner.email, owner.email.toUpperCase()]) {
+      expectRefused(await new Client().post('/register/start', { fullName: 'Test Again', email, language: 'en' }), 409, 'email_in_use');
+    }
+  });
+
+  test('the phone cannot register again with another email', async () => {
     const owner = await registerOwner();
     expectRefused(
-      await new Client().post('/register/start', { fullName: 'Test Again', phone: owner.phone, language: 'en' }),
+      await new Client().post('/register/start', { fullName: 'Test Again', email: randomEmail(), phone: owner.phone, language: 'en' }),
       409,
       'phone_in_use',
     );
+  });
+
+  test('two registrations racing for one email make one account', async () => {
+    const email = randomEmail();
+    const first = await start(email);
+    const second = await start(email, randomPhone());
+    const codeSecond = await lastCode(email);
+    const codeFirst = first.code;
+    const answers = await Promise.all([
+      first.client.post<Me>('/register/finish', finishBody(first.challengeId, codeFirst, strongPassword(), first.client.deviceId)),
+      second.client.post<Me>('/register/finish', finishBody(second.challengeId, codeSecond, strongPassword(), second.client.deviceId)),
+    ]);
+    for (const answer of answers) if (answer.status === 200) remember(answer.body);
+    expect(answers.map((answer) => answer.status).sort()).toEqual([200, 409]);
+    expect(answers.find((answer) => answer.status === 409)!.body).toEqual({ code: 'email_in_use' });
+    expect((await admin.query('select from person where email = $1', [email])).rowCount).toBe(1);
   });
 });

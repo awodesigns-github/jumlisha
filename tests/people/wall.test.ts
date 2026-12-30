@@ -42,7 +42,7 @@ describe('the owner of A', () => {
     const listed = await ownerA.client.get<Member[]>('/people');
     expect(listed.status).toBe(200);
     const text = JSON.stringify(listed.body);
-    for (const secret of [ownerB.phone, ownerB.fullName, cashierB.phone, cashierB.fullName, cashierB.membershipId, waitingB.membershipId, invitationB.id, invitationB.contact]) {
+    for (const secret of [ownerB.email, ownerB.phone!, ownerB.fullName, cashierB.email, cashierB.fullName, cashierB.membershipId, waitingB.membershipId, invitationB.id, invitationB.contact]) {
       expect(text).not.toContain(secret);
     }
     expect(listed.body.map((one) => one.id)).toContain(cashierA.membershipId);
@@ -95,7 +95,7 @@ describe('a person in both businesses', () => {
 
   beforeAll(async () => {
     // The owner of B is invited to A as a cashier.
-    const sent = await invite(ownerA.client, ['cashier'], ownerB.phone);
+    const sent = await invite(ownerA.client, ['cashier'], ownerB.email);
     const accepted = await ownerB.client.post<Me>(`/invitations/${sent.token}/accept`);
     expect(accepted.status).toBe(200);
     const { rows } = await admin.query<{ id: string }>('select id from membership where business_id = $1 and person_id = $2', [idA, ownerB.me.person.id]);
@@ -118,7 +118,7 @@ describe('a person in both businesses', () => {
     const listed = await both.client.get<Member[]>('/people');
     expect(listed.status).toBe(200);
     const text = JSON.stringify(listed.body);
-    for (const secret of [ownerA.phone, ownerA.fullName, cashierA.phone, cashierA.membershipId]) expect(text).not.toContain(secret);
+    for (const secret of [ownerA.email, ownerA.phone!, ownerA.fullName, cashierA.email, cashierA.membershipId]) expect(text).not.toContain(secret);
     // The membership of A that this person holds is not reachable from B either.
     expectRefused(await both.client.put(`/people/${cashierA.membershipId}/roles`, { roles: [] }), 404, 'invalid');
     expectRefused(await both.client.put(`/people/${both.membershipId}/roles`, { roles: ['owner'] }), 404, 'invalid');

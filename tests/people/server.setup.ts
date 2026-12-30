@@ -49,6 +49,10 @@ export default async function setup(project: TestProject): Promise<() => Promise
       // are tested on purpose and never hit by accident.
       TRUST_PROXY: '1',
       OFFLINE_TRIAL: '',
+      // No real email from a test, not even to TEST_EMAIL: every message stays in the outbox.
+      SMTP_URL: '',
+      MAIL_FROM: '',
+      TEST_EMAIL: '',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });

@@ -16,8 +16,9 @@ const asA = <T extends pg.QueryResultRow>(sql: string, values: unknown[] = []) =
 
 beforeAll(async () => {
   for (const [name, one] of Object.entries({ a, b })) {
-    await admin.query('insert into business (id, name, kind) values ($1, $2, $3)', [one.business, `Shop ${name}`, 'mini_market']);
-    await admin.query('insert into person (id, full_name, phone) values ($1, $2, $3)', [one.person, `Person ${name}`, `test-${one.person}`]);
+    await admin.query('insert into business (id, name, kind) values ($1, $2, $3)', [one.business, `Shop ${name}`, 'supermarket']);
+    // An email is required since phase 2; the phone is optional and left out.
+    await admin.query('insert into person (id, full_name, email) values ($1, $2, $3)', [one.person, `Person ${name}`, `test-${one.person}@example.test`]);
     await admin.query('insert into membership (id, business_id, person_id, roles) values ($1, $2, $3, $4)', [one.membership, one.business, one.person, ['owner']]);
     await admin.query('insert into product (id, business_id, name) values ($1, $2, $3)', [one.product, one.business, `Product ${name}`]);
   }

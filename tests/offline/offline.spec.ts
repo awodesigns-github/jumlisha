@@ -12,7 +12,7 @@ let admin: pg.Client;
 test.beforeEach(async () => {
   admin = new pg.Client({ connectionString: process.env.ADMIN_DATABASE_URL });
   await admin.connect();
-  await admin.query(`insert into business (id, name, kind) values ($1, 'Trial', 'mini_market') on conflict do nothing`, [TRIAL_BUSINESS_ID]);
+  await admin.query(`insert into business (id, name, kind) values ($1, 'Trial', 'supermarket') on conflict do nothing`, [TRIAL_BUSINESS_ID]);
   await admin.query(await readFile(new URL('trial-table.sql', import.meta.url), 'utf8'));
 });
 

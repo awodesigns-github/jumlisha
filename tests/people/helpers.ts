@@ -3,7 +3,8 @@ import type { ApiError, CodeSent, InvitationSent, Me, Member, Role, SignInResult
 import pg from 'pg';
 import { expect, inject } from 'vitest';
 
-// Only invented data. Phones are random +2556 or +2557 numbers, names say they are tests.
+// Only invented data. Emails are random addresses at example.test, which can never reach anyone.
+// Phones are random +2556 or +2557 numbers. Names say they are tests.
 
 export const SESSION_COOKIE = 'jumlisha_session';
 
@@ -17,6 +18,12 @@ export const admin = new pg.Pool({ connectionString: process.env.ADMIN_DATABASE_
 
 /** Everything a test file made, so afterAll can take it away again. */
 const made = { people: new Set<string>(), businesses: new Set<string>(), contacts: new Set<string>(), addresses: new Set<string>() };
+
+export function randomEmail(): string {
+  const email = `test-${randomUUID().slice(0, 13)}@example.test`;
+  made.contacts.add(email);
+  return email;
+}
 
 export function randomPhone(): string {
   const digits = Array.from({ length: 8 }, () => randomInt(0, 10)).join('');
@@ -108,11 +115,12 @@ export function expectRefused(answer: Answer<unknown>, status: number, code: Api
 
 export interface OutboxMessage {
   to: string;
+  subject: string;
   text: string;
   sentAt: string;
 }
 
-/** The newest text message to a contact, through the test-only outbox. */
+/** The newest message to a contact, through the test-only outbox. */
 export async function lastMessage(to: string): Promise<OutboxMessage> {
   const response = await fetch(`${baseUrl()}/api/test/outbox?to=${encodeURIComponent(to)}`);
   if (response.status !== 200) throw new Error(`No message to ${to} (status ${response.status})`);
@@ -145,54 +153,65 @@ export function remember(me: Me): Me {
 
 export interface Person {
   client: Client;
-  phone: string;
+  email: string;
+  phone: string | null;
   password: string;
   fullName: string;
   me: Me;
 }
 
-/** Registers a new owner with a new business, signed in on its own device. */
-export async function registerOwner(businessName = `Test Duka ${randomUUID().slice(0, 6)}`): Promise<Person> {
+/**
+ * Registers a new owner with a new supermarket, signed in on its own device. The code goes to the
+ * email. A phone is given too, so signing in by phone is tested, unless `phone` is false.
+ */
+export async function registerOwner(businessName = `Test Duka ${randomUUID().slice(0, 6)}`, { phone: withPhone = true } = {}): Promise<Person> {
   const client = new Client();
-  const phone = randomPhone();
+  const email = randomEmail();
+  const phone = withPhone ? randomPhone() : null;
   const password = strongPassword();
   const fullName = `Test Owner ${randomUUID().slice(0, 6)}`;
-  const start = await client.post<CodeSent>('/register/start', { fullName, phone, language: 'en' });
-  expect(start.status).toBe(200);
-  const code = await lastCode(phone);
+  const start = await client.post<CodeSent>('/register/start', { fullName, email, ...(phone ? { phone } : {}), language: 'en' });
+  expect(start.status, JSON.stringify(start.body)).toBe(200);
+  const code = await lastCode(email);
   const finish = await client.post<Me>('/register/finish', {
-    challengeId: start.body.challengeId, code, password, businessName, businessKind: 'mini_market', deviceId: client.deviceId,
+    challengeId: start.body.challengeId, code, password, businessName, businessKind: 'supermarket', deviceId: client.deviceId,
   });
   expect(finish.status, JSON.stringify(finish.body)).toBe(200);
-  return { client, phone, password, fullName, me: remember(finish.body) };
+  return { client, email, phone, password, fullName, me: remember(finish.body) };
 }
 
-/** The owner (or manager) invites a new contact. Returns the token from the SMS. */
-export async function invite(by: Client, roles: Role[], contact = randomPhone(), endsAt?: string) {
+/** The owner (or manager) invites an email. Returns the token from the email. */
+export async function invite(by: Client, roles: Role[], contact = randomEmail(), endsAt?: string) {
   const sent = await by.post<InvitationSent>('/invitations', { contact, roles, ...(endsAt ? { endsAt } : {}) });
   expect(sent.status, JSON.stringify(sent.body)).toBe(200);
   return { id: sent.body.id, expiresAt: sent.body.expiresAt, contact, token: await lastInvitationToken(contact) };
 }
 
-/** A new person registers through an invitation link and is signed in. */
-export async function registerByInvitation(token: string, phone: string): Promise<Person> {
+/**
+ * A new person registers through an invitation link and is signed in. The code goes to the
+ * invited email. A phone is given too, unless `phone` is false.
+ */
+export async function registerByInvitation(token: string, email: string, { phone: withPhone = true } = {}): Promise<Person> {
   const client = new Client();
+  const phone = withPhone ? randomPhone() : null;
   const password = strongPassword();
   const fullName = `Test Staff ${randomUUID().slice(0, 6)}`;
-  const start = await client.post<CodeSent>(`/invitations/${token}/register`, { fullName, language: 'sw' });
+  const start = await client.post<CodeSent>(`/invitations/${token}/register`, { fullName, ...(phone ? { phone } : {}), language: 'sw' });
   expect(start.status, JSON.stringify(start.body)).toBe(200);
-  const code = await lastCode(phone);
+  const code = await lastCode(email);
   const finish = await client.post<Me>(`/invitations/${token}/register/finish`, {
     challengeId: start.body.challengeId, code, password, deviceId: client.deviceId,
   });
   expect(finish.status, JSON.stringify(finish.body)).toBe(200);
-  return { client, phone, password, fullName, me: remember(finish.body) };
+  return { client, email, phone, password, fullName, me: remember(finish.body) };
 }
 
 /** Invites and registers a person with these roles. A manager or owner still waits for confirming. */
-export async function addStaff(owner: Person, roles: Role[], endsAt?: string): Promise<Person & { membershipId: string }> {
-  const sent = await invite(owner.client, roles, randomPhone(), endsAt);
-  const person = await registerByInvitation(sent.token, sent.contact);
+export async function addStaff(
+  owner: Person, roles: Role[], endsAt?: string, options: { phone?: boolean } = {},
+): Promise<Person & { membershipId: string }> {
+  const sent = await invite(owner.client, roles, randomEmail(), endsAt);
+  const person = await registerByInvitation(sent.token, sent.contact, options);
   const businessId = owner.me.current!.id;
   const { rows } = await admin.query<{ id: string }>('select id from membership where business_id = $1 and person_id = $2', [
     businessId, person.me.person.id,
@@ -235,7 +254,12 @@ export async function cleanUp(): Promise<void> {
     ['delete from till where business_id = any($1)', [businesses]],
     ['delete from branch where business_id = any($1)', [businesses]],
     ['delete from membership where business_id = any($1) or person_id = any($2)', [businesses, people]],
+    ['delete from barcode where business_id = any($1)', [businesses]],
+    ['delete from unit where business_id = any($1)', [businesses]],
+    ['delete from price_change where business_id = any($1)', [businesses]],
+    ['delete from variant where business_id = any($1)', [businesses]],
     ['delete from product where business_id = any($1)', [businesses]],
+    ['delete from category where business_id = any($1)', [businesses]],
     ['delete from sign_in_code where sent_to = any($1) or address <<= any($2::inet[])', [contacts, [...made.addresses]]],
     ['delete from sign_in_try where account = any($1) or address <<= any($2::inet[])', [accounts, [...made.addresses]]],
     ['delete from person where id = any($1)', [people]],
