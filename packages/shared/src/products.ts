@@ -118,13 +118,27 @@ export interface ProductNew {
   units?: (Unit & { variantId?: string; barcode?: string })[];
 }
 
-/** PUT /api/products/:id → Product. Everything but price. Latest change by server time wins. */
+/**
+ * PUT /api/products/:id → Product. Latest change by server time wins.
+ * Options and units can change after saving, decided by Joseph on 31 December 2026.
+ */
 export interface ProductChange {
   name?: string;
   categoryId?: string;
   isCounted?: boolean;
   lowAt?: number | null;
   taxCategory?: string | null;
+  /**
+   * The whole list of variants after the change. A known id keeps its price (prices change only
+   * through POST /api/variants/:id/price); a new id is added with its price; a missing id stops
+   * being sold but stays in the history, because sales point at it. At least one must remain.
+   */
+  variants?: { id: string; optionValues: Record<string, string>; price?: number; cost?: number | null }[];
+  /**
+   * The whole list of units after the change, as in ProductNew. A changed unit price needs the right
+   * to change prices, like any other price.
+   */
+  units?: (Unit & { variantId?: string })[];
 }
 
 /** POST /api/variants/:id/price → Variant. Adds a price_change; never edits an old one. Manager and owner. */

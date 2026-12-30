@@ -237,3 +237,42 @@ export function canAttach(by: readonly Role[], role: Role): boolean {
 export function needsOwnerConfirm(roles: readonly Role[]): boolean {
   return roles.includes('manager') || roles.includes('owner');
 }
+
+// ---- C3 Forgotten password, and other flows added by Joseph on 31 December 2026 ----
+
+/**
+ * POST /api/password/forgot → PasswordResetStarted. Always answers the same way, whether or not
+ * the email or phone has an account, so nobody can find out. A code is emailed only when it does.
+ */
+export interface PasswordForgot {
+  login: string;
+  language: Language;
+}
+
+export interface PasswordResetStarted {
+  challengeId: string;
+}
+
+/**
+ * POST /api/password/reset → Me, and sets the session on this device. Every other session of the
+ * person ends, and the device counts as known. Refused with wrong_code, code_expired or weak_password.
+ */
+export interface PasswordReset extends CodeCheck {
+  password: string;
+  deviceId: string;
+}
+
+/**
+ * POST /api/codes/again → CodeSent. Sends a new code for the same challenge, at most once a minute
+ * (too_many_codes with retryAt otherwise). Works for registering, a new device, invitations and resets.
+ */
+export interface CodeAgain {
+  challengeId: string;
+}
+
+/** Seconds to wait before a new code can be asked for. */
+export const CODE_AGAIN_SECONDS = 60;
+
+/** POST /api/invitations/:token/decline → 204. The link stops working. Needs no account. */
+
+/** POST /api/sessions/end-others → 204. Signs the person out on every other device. */

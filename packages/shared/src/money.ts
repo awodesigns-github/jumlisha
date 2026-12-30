@@ -48,3 +48,34 @@ export function formatShillings(amount: number): string {
   assertWhole(amount, 'Amount');
   return String(amount).replace(/\B(?=(\d{3})+$)/g, ',');
 }
+
+/**
+ * Shares a sale discount over the lines in proportion to their totals, so a return gives back what
+ * was really paid. Each line first gets its share rounded down; the shillings left over go one each
+ * to the lines with the largest remainders, and on a tie to the later line. No line ever gets more
+ * than its own total. Settled by the Lead on 31 December 2026, replacing "the last line takes the
+ * rounding", which could give the last line a negative share.
+ */
+export function shareDiscount(lineTotals: readonly number[], saleDiscount: number): number[] {
+  assertWhole(saleDiscount, 'Discount');
+  lineTotals.forEach((total) => assertWhole(total, 'Line total'));
+  if (saleDiscount < 0 || lineTotals.some((total) => total < 0)) throw new RangeError('Amounts cannot be negative');
+  const sum = lineTotals.reduce((a, b) => a + b, 0);
+  if (saleDiscount > sum) throw new RangeError('Discount is more than the sale');
+  if (saleDiscount === 0 || sum === 0) return lineTotals.map(() => 0);
+
+  const big = BigInt(saleDiscount);
+  const whole = BigInt(sum);
+  const shares = lineTotals.map((total) => Number((BigInt(total) * big) / whole));
+  const remainders = lineTotals.map((total, index) => ({ index, rest: (BigInt(total) * big) % whole }));
+  let left = saleDiscount - shares.reduce((a, b) => a + b, 0);
+  remainders.sort((a, b) => (a.rest === b.rest ? b.index - a.index : a.rest > b.rest ? -1 : 1));
+  for (const { index } of remainders) {
+    if (left === 0) break;
+    if (shares[index]! < lineTotals[index]!) {
+      shares[index]!++;
+      left--;
+    }
+  }
+  return shares;
+}
