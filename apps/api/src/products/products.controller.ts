@@ -199,14 +199,16 @@ export class ProductsController {
         const added = await db.query(
           `insert into product (id, business_id, name, category_id, base_unit, is_counted, low_at, tax_category, status, created_by, device_id)
            values ($1, current_business(), $2, coalesce($3, (select id from category where is_default)), $4, $5, $6, $7, 'ready', $8, $9)
-           on conflict (id) do nothing`,
+           on conflict do nothing`,
           [id, name, categoryId ?? null, unit, isCounted, lowAt, taxCategory, session.personId, session.deviceId],
         );
-        // Sent before. If the id belongs to another business, it is not found here either.
+        // Sent before, perhaps at this same moment: with no target, the insert waits for the other
+        // copy and then adds nothing. The answer is the product as it is, to the same person only.
+        // An id of another business, or of another person, is refused.
         if (!added.rowCount) {
-          const [existing] = await loadProducts(db, [id], seeCost);
-          if (!existing) throw fail('invalid', 409);
-          return existing;
+          const mine = await db.query('select from product where id = $1 and created_by = $2', [id, session.personId]);
+          if (!mine.rowCount) throw fail('invalid', 409);
+          return loadProduct(db, id, seeCost);
         }
         for (const [position, variant] of variants.entries()) {
           await db.query(

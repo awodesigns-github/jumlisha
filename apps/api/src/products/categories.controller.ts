@@ -30,17 +30,27 @@ export class CategoriesController {
     const name = check.text(input.name, NAME_MAX);
     return this.database
       .inBusiness(business.id, async (db) => {
-        await db.query(
+        // With no target, every unique rule waits for a copy of this request sent at the same
+        // moment, instead of failing on it.
+        const added = await db.query(
           `insert into category (id, business_id, name, position, created_by, device_id)
            values ($1, current_business(), $2,
              (select coalesce(max(position) + 1, 0) from category), $3, $4)
-           on conflict (id) do nothing`,
+           on conflict do nothing`,
           [id, name, session.personId, session.deviceId],
         );
+        if (!added.rowCount) {
+          // Sent before by the same person: answered as it is now.
+          const mine = await db.query('select from category where id = $1 and created_by = $2', [id, session.personId]);
+          if (!mine.rowCount) {
+            const named = await db.query('select from category where lower(name) = lower($1)', [name]);
+            if (named.rowCount) throw fail('category_name_in_use');
+            // The id is someone else's, perhaps in another business.
+            throw fail('invalid', 409);
+          }
+        }
         const [category] = await loadCategories(db, id);
-        // The id is taken by another business.
-        if (!category) throw fail('invalid', 409);
-        return category;
+        return category!;
       })
       .catch(uniqueRefusal);
   }
