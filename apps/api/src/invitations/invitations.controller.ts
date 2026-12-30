@@ -13,6 +13,7 @@ import { hashPassword, isStrongPassword, newToken, sha256 } from '../auth/secret
 import { Address, type Auth, Public, Session, inBusiness, startSession } from '../auth/session.js';
 import { addDevice, audit, readMe } from '../people/me.js';
 import { SMS_SENDER, type SmsSender, smsText } from '../sms/sms.js';
+import { settings } from '../settings.js';
 
 interface Found {
   id: string;
@@ -87,7 +88,7 @@ export class InvitationsController {
       );
       return { businessName: rows[0]!.name, language: rows[0]!.language };
     });
-    const link = `${process.env.APP_URL ?? 'http://localhost:3301'}/invite/${token}`;
+    const link = `${settings.appUrl}/invite/${token}`;
     await this.sms.send(contact, smsText(language).invitation(businessName, link));
     return { id, expiresAt: expiresAt.toISOString() };
   }
@@ -106,7 +107,11 @@ export class InvitationsController {
   @HttpCode(200)
   async registerStart(@Param('token') token: string, @Body() body: unknown, @Address() address: string | null): Promise<CodeSent> {
     const found = await this.find(tokenHash(token));
-    if (found.has_account) throw fail('phone_in_use');
+    if (found.has_account) {
+      // Counted before the answer, as in registering.
+      await this.auth.allowCode(null, address);
+      throw fail('phone_in_use');
+    }
     const input = check.object(body);
     const isEmail = found.contact.includes('@');
     const payload: InvitationPayload = {
@@ -116,13 +121,16 @@ export class InvitationsController {
       phone: isEmail ? check.phone(input.phone) : found.contact,
       email: isEmail ? found.contact : null,
     };
+    // Counted before any answer about accounts, as in registering.
+    await this.auth.allowCode(null, address);
     if (isEmail) {
       const { rows } = await this.database.outside((db) =>
         db.query<{ taken: boolean }>('select person_exists($1, null) as taken', [payload.phone]),
       );
       if (rows[0]!.taken) throw fail('phone_in_use');
     }
-    return this.auth.sendCode('invitation', payload.phone, payload, address, payload.language);
+    await this.auth.allowCode(payload.phone, null);
+    return this.auth.sendCode('invitation', payload.phone, payload, address, payload.language, { counted: true });
   }
 
   @Public()

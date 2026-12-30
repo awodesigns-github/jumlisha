@@ -25,6 +25,12 @@ export function randomPhone(): string {
   return phone;
 }
 
+/** Remembers an address a test chose, so the tries and codes from it are taken away afterwards. */
+export function rememberAddress(address: string): string {
+  made.addresses.add(address);
+  return address;
+}
+
 function randomAddress(): string {
   const address = `10.${randomInt(0, 256)}.${randomInt(0, 256)}.${randomInt(1, 255)}`;
   made.addresses.add(address);
@@ -43,9 +49,27 @@ export interface Answer<T> {
 /** One browser on one device: its own cookie, device id and network address. */
 export class Client {
   cookie: string | null = null;
-  readonly address = randomAddress();
 
-  constructor(readonly deviceId: string = randomUUID()) {}
+  /** `address` is sent as X-Forwarded-For. A made-up one is chosen when none is given. */
+  constructor(
+    readonly deviceId: string = randomUUID(),
+    readonly address: string = randomAddress(),
+  ) {}
+
+  /** Sends a body as it is, with its own content type, to test what the server accepts. */
+  async raw(method: string, path: string, body: string, contentType: string): Promise<{ status: number; body: unknown }> {
+    const headers: Record<string, string> = { 'x-forwarded-for': this.address, 'content-type': contentType };
+    if (this.cookie) headers.cookie = `${SESSION_COOKIE}=${this.cookie}`;
+    const response = await fetch(`${baseUrl()}/api${path}`, { method, headers, body });
+    const text = await response.text();
+    let parsed: unknown = text;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      // Not JSON: kept as text.
+    }
+    return { status: response.status, body: parsed };
+  }
 
   /** The same device, signed out, as after closing the app and losing the cookie. */
   sameDevice(): Client {
@@ -212,8 +236,8 @@ export async function cleanUp(): Promise<void> {
     ['delete from branch where business_id = any($1)', [businesses]],
     ['delete from membership where business_id = any($1) or person_id = any($2)', [businesses, people]],
     ['delete from product where business_id = any($1)', [businesses]],
-    ['delete from sign_in_code where sent_to = any($1)', [contacts]],
-    ['delete from sign_in_try where account = any($1) or address = any($2::inet[])', [accounts, [...made.addresses]]],
+    ['delete from sign_in_code where sent_to = any($1) or address <<= any($2::inet[])', [contacts, [...made.addresses]]],
+    ['delete from sign_in_try where account = any($1) or address <<= any($2::inet[])', [accounts, [...made.addresses]]],
     ['delete from person where id = any($1)', [people]],
     ['delete from business where id = any($1)', [businesses]],
   ];

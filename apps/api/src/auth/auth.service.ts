@@ -13,7 +13,7 @@ const ACCOUNT_LIMIT = 20;
 // Many phones share one address behind a mobile network, so this one is wide.
 const ADDRESS_LIMIT = 100;
 const WINDOW_MINUTES = 15;
-/** Codes in one hour to one contact, and from one address. */
+/** Requests for a code in one hour, to one contact and from one address, answered or not. */
 const CODES_TO_CONTACT = 5;
 const CODES_FROM_ADDRESS = 30;
 
@@ -45,21 +45,33 @@ export class AuthService {
     return ok;
   }
 
-  /** Makes a 6 digit code, stores only its hash, and sends it. */
-  async sendCode(purpose: CodePurpose, to: string, payload: object, address: string | null, language: Language): Promise<CodeSent> {
+  /**
+   * Counts one request for a code, to a contact from an address, or refuses with too_many_codes.
+   * A null side is not counted: registering counts the address before saying whether a phone is
+   * in use, so that answer is limited, and counts the phone only when a code is really sent.
+   */
+  async allowCode(to: string | null, address: string | null): Promise<void> {
+    const { rows } = await this.database.outside((db) =>
+      db.query<{ allowed: boolean }>('select code_request_allow($1, $2, $3, $4, 60) as allowed', [
+        to, address, CODES_TO_CONTACT, CODES_FROM_ADDRESS,
+      ]),
+    );
+    if (!rows[0]!.allowed) throw fail('too_many_codes');
+  }
+
+  /** Makes a 6 digit code, stores only its hash, and sends it. Counted by allowCode first. */
+  async sendCode(
+    purpose: CodePurpose, to: string, payload: object, address: string | null, language: Language,
+    { counted = false }: { counted?: boolean } = {},
+  ): Promise<CodeSent> {
+    if (!counted) await this.allowCode(to, address);
     const challengeId = crypto.randomUUID();
     const code = newCode();
-    await this.database.outside(async (db) => {
-      const { rows } = await db.query<{ to_contact: number; from_address: number }>(
-        `select * from codes_sent_since($1, $2, now() - interval '1 hour')`,
-        [to, address],
-      );
-      const sent = rows[0]!;
-      if (sent.to_contact >= CODES_TO_CONTACT || sent.from_address >= CODES_FROM_ADDRESS) throw fail('too_many_codes');
-      await db.query('select code_create($1, $2, $3, $4, $5, $6, $7)', [
+    await this.database.outside((db) =>
+      db.query('select code_create($1, $2, $3, $4, $5, $6, $7)', [
         challengeId, purpose, to, codeHash(challengeId, code), JSON.stringify(payload), CODE_MINUTES, address,
-      ]);
-    });
+      ]),
+    );
     await this.sms.send(to, smsText(language).code(code));
     return { challengeId, phoneEnd: to.includes('@') ? '' : to.slice(-3) };
   }

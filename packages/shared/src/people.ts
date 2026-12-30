@@ -197,6 +197,8 @@ export interface Member {
 /** PUT /api/people/:id/roles → Member. Attach or detach. An empty list removes the person. */
 export interface RolesChange {
   roles: Role[];
+  /** Required when roles include onboarding_helper. Cleared when that role is removed. */
+  endsAt?: string;
 }
 
 /** POST /api/people/:id/confirm → Member. An owner confirms a waiting manager or owner. */

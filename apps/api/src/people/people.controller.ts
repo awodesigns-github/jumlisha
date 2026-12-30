@@ -56,16 +56,26 @@ export class PeopleController {
   async changeRoles(@Param('id') id: string, @Body() body: unknown, @Session() session: Auth, @Address() address: string | null): Promise<Member> {
     const business = needRight(session, 'invite_cashier_or_stock_keeper');
     const memberId = check.uuid(id);
-    const after = check.roles(check.object(body).roles, { allowEmpty: true });
+    const input = check.object(body);
+    const after = check.roles(input.roles, { allowEmpty: true });
+    // A helper always has an end time. Any other set of roles has none.
+    const givenEnd = input.endsAt !== undefined && input.endsAt !== null;
+    const isHelper = after.includes('onboarding_helper');
+    if (after.length > 0 && isHelper !== givenEnd) throw fail('invalid');
+    if (after.length === 0 && givenEnd) throw fail('invalid');
+    const endsAt = isHelper ? check.futureTime(input.endsAt) : null;
     return this.database.inBusiness(business.id, async (db) => {
-      const membership = await db.query<{ roles: Role[]; status: MemberStatus }>(
-        'select roles, status from membership where id = $1 for update',
+      // Every owner row first, always in the same order, so two owners removing each other at the
+      // same moment wait for each other, and the second one sees the first one's change.
+      await db.query(`select id from membership where 'owner' = any(roles) and status <> 'removed' order by id for update`);
+      const membership = await db.query<{ roles: Role[]; status: MemberStatus; ends_at: Date | null }>(
+        'select roles, status, ends_at from membership where id = $1 for update',
         [memberId],
       );
       const invitation = membership.rowCount
         ? undefined
-        : await db.query<{ roles: Role[] }>(
-            'select roles from invitation where id = $1 and used_at is null and cancelled_at is null and expires_at > now() for update',
+        : await db.query<{ roles: Role[]; ends_at: Date | null }>(
+            'select roles, ends_at from invitation where id = $1 and used_at is null and cancelled_at is null and expires_at > now() for update',
             [memberId],
           );
       const target = membership.rows[0] ?? invitation?.rows[0];
@@ -77,24 +87,27 @@ export class PeopleController {
       if (!before.every((role) => canAttach(business.roles, role)) || !changed.every((role) => canAttach(business.roles, role))) {
         throw fail('not_allowed');
       }
-      if (changed.length === 0) return this.read(db, session.personId, memberId);
+      const endChanged = after.length > 0 && (target.ends_at?.getTime() ?? null) !== (endsAt?.getTime() ?? null);
+      if (changed.length === 0 && !endChanged) return this.read(db, session.personId, memberId);
 
       if (membership.rows[0]) {
         if (before.includes('owner') && !after.includes('owner')) await this.keepAnOwner(db, memberId);
         if (after.length === 0) await db.query(`update membership set status = 'removed' where id = $1`, [memberId]);
         else
           await db.query(
-            `update membership set roles = $2, status = case when status = 'removed' then 'active' else status end where id = $1`,
-            [memberId, after],
+            `update membership set roles = $2, ends_at = $3,
+               status = case when status = 'removed' then 'active' else status end
+             where id = $1`,
+            [memberId, after, endsAt],
           );
       } else if (after.length === 0) {
         await db.query('update invitation set cancelled_at = now() where id = $1', [memberId]);
       } else {
-        await db.query('update invitation set roles = $2 where id = $1', [memberId, after]);
+        await db.query('update invitation set roles = $2, ends_at = $3 where id = $1', [memberId, after, endsAt]);
       }
       await audit(db, {
-        action: 'roles_changed', personId: session.personId, deviceId: session.deviceId, address,
-        targetId: memberId, before: { roles: before }, after: { roles: after },
+        action: 'roles_changed', personId: session.personId, deviceId: session.deviceId, address, targetId: memberId,
+        before: { roles: before, endsAt: target.ends_at }, after: { roles: after, endsAt: after.length ? endsAt : target.ends_at },
       });
       return this.read(db, session.personId, memberId);
     });

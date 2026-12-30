@@ -11,7 +11,9 @@ import { type Right, type Role, can } from '@jumlisha/shared';
 import type { CookieOptions, Request, Response } from 'express';
 import type pg from 'pg';
 import { Database } from '../database.js';
+import { clientAddress } from '../common/address.js';
 import { fail } from '../common/errors.js';
+import { settings } from '../settings.js';
 import { newToken, sha256 } from './secrets.js';
 
 export const SESSION_COOKIE = 'jumlisha_session';
@@ -38,7 +40,7 @@ export const Session = createParamDecorator((_: unknown, context: ExecutionConte
 
 /** The network address the request came from, for the limits on tries. */
 export const Address = createParamDecorator((_: unknown, context: ExecutionContext) => {
-  return context.switchToHttp().getRequest<Request>().ip ?? null;
+  return clientAddress(context.switchToHttp().getRequest<Request>());
 });
 
 /**
@@ -107,7 +109,7 @@ export function needRight(auth: Auth | undefined, right: Right): { auth: Auth; i
 }
 
 function cookieOptions(): CookieOptions {
-  return { httpOnly: true, sameSite: 'lax', secure: process.env.NODE_ENV === 'production', path: '/' };
+  return { httpOnly: true, sameSite: 'lax', secure: settings.secureCookie, path: '/' };
 }
 
 /**

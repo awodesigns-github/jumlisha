@@ -33,11 +33,14 @@ export class AuthController {
       email: input.email === undefined || input.email === null || input.email === '' ? null : check.email(input.email),
       language: check.language(input.language),
     };
+    // Counted before the answer, so phone_in_use cannot check numbers in bulk.
+    await this.auth.allowCode(null, address);
     const { rows } = await this.database.outside((db) =>
       db.query<{ taken: boolean }>('select person_exists($1, $2) as taken', [payload.phone, payload.email]),
     );
     if (rows[0]!.taken) throw fail('phone_in_use');
-    return this.auth.sendCode('register', payload.phone, payload, address, payload.language);
+    await this.auth.allowCode(payload.phone, null);
+    return this.auth.sendCode('register', payload.phone, payload, address, payload.language, { counted: true });
   }
 
   /** Tells the app the code is right before the password screen. Does not spend it. */

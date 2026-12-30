@@ -7,7 +7,7 @@
   },
   "deploy": {
     "preDeployCommand": "node scripts/migrate.mjs",
-    "startCommand": "env -u ADMIN_DATABASE_URL node apps/api/dist/main.js",
+    "startCommand": "env -u ADMIN_DATABASE_URL NODE_ENV=production node apps/api/dist/main.js",
     "healthcheckPath": "/api/health",
     "healthcheckTimeout": 120,
     "sleepApplication": true,

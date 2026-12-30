@@ -35,3 +35,10 @@ The work is on one branch because the phase is small enough to read in one pull 
 - Business A cannot reach business B through any address.
 - Every right refused in `rules.md` for these journeys is refused by the server.
 - Joseph has clicked through registering, inviting a cashier, and signing in on a second device.
+
+## Known limits, from the security review
+
+- Anyone who knows a phone number can pause that account everywhere with 20 wrong tries every 15 minutes. The pause also blocks unlocking and owner confirmation.
+- Row-level security protects against faults in queries, not against a leaked database password for `jumlisha_app`: with it, the narrow functions can be called for any person.
+- The 5 minute lock is kept on the device only. The session stays valid on the server while the screen is locked.
+- Registering says whether a phone already has an account. It is counted against the limit for each address, so it cannot be used to check many phones.
