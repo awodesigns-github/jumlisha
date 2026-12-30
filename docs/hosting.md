@@ -1,6 +1,6 @@
 # The test version on Railway
 
-Development uses Railway's free plan, and never a paid one, since 30 December 2026. Hosting for a real shop is chosen later. Nothing is deployed yet.
+**On hold since 30 December 2026.** Railway needs a paid plan first, and that is decided later. Until then development goes on without it. The settings below are kept for that day, and were written for the free plan. Hosting for a real shop is chosen later. Nothing is deployed yet.
 
 | Service | Kind | Settings file |
 | --- | --- | --- |
