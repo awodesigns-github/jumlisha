@@ -44,3 +44,4 @@ Journeys E1, E2 and E3, and the "one product" step of A1. Written by the Lead on
 - **Options and units cannot be changed after a product is saved.** `ProductChange` has no way to yet. To settle with Joseph.
 - **No Figma screen** exists for the product list, the product page, a price change or reordering categories. They were built from the stock screens and the existing parts.
 - **Only one kind of option** per product, such as size.
+- **A helper's new product gets a real price.** The rules say a helper only suggests prices. This is settled in phase 4 with the shelf check (B1) and accepting prices (A3): a product a helper adds will wait as `needs_price` until the owner accepts it.
