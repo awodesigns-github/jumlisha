@@ -59,7 +59,7 @@ for (const { name, kind, text, reads } of codes) {
       if (/^https?:/.test(request.url()) && !request.url().startsWith(baseURL!)) elsewhere.push(request.url());
     });
     await showToCamera(page, await picture(kind, text));
-    await page.goto('/trial/scan');
+    await page.goto('trial/scan');
     expect(reads).toContain(await scan(page));
     await expect(page.getByText('Correct', { exact: true })).toBeVisible();
     expect(elsewhere).toEqual([]);
@@ -67,14 +67,14 @@ for (const { name, kind, text, reads } of codes) {
 
   test(`reads ${name}, tilted and a little blurred`, async ({ page }) => {
     await showToCamera(page, await picture(kind, text), { tilt: 12, blur: 1 });
-    await page.goto('/trial/scan');
+    await page.goto('trial/scan');
     expect(reads).toContain(await scan(page));
   });
 }
 
 test('a second tap reads again without opening the camera again', async ({ page }) => {
   await showToCamera(page, await picture('ean13', '4006381333931'));
-  await page.goto('/trial/scan');
+  await page.goto('trial/scan');
   await scan(page);
   await page.evaluate(() => {
     navigator.mediaDevices.getUserMedia = () => Promise.reject(new Error('Opened twice'));
@@ -88,7 +88,7 @@ test('a refused camera is explained, and Scan can be tapped again', async ({ pag
     const refuse = () => Promise.reject(new DOMException('', 'NotAllowedError'));
     Object.defineProperty(navigator, 'mediaDevices', { value: { getUserMedia: refuse } });
   });
-  await page.goto('/trial/scan');
+  await page.goto('trial/scan');
   await page.getByRole('button', { name: 'Scan' }).click();
   await expect(page.getByRole('alert')).toContainText('The camera was refused');
   await expect(page.getByRole('button', { name: 'Scan' })).toBeEnabled();
@@ -97,7 +97,7 @@ test('a refused camera is explained, and Scan can be tapped again', async ({ pag
 test('scans without internet after the first visit', async ({ page, context, browserName }) => {
   test.skip(browserName !== 'chromium', 'The test tool can cut the network behind a service worker only in Chromium');
   await showToCamera(page, await picture('ean13', '4006381333931'));
-  await page.goto('/trial/scan');
+  await page.goto('trial/scan');
   await page.evaluate(() => navigator.serviceWorker.ready);
   await context.setOffline(true);
   await page.reload();

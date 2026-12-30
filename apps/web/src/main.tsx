@@ -8,9 +8,9 @@ const ScanTrial = __SCAN_TRIAL__ ? lazy(() => import('./trial/scan-trial').then(
 const OfflineTrial = __OFFLINE_TRIAL__ ? lazy(() => import('./trial/offline-trial').then((m) => ({ default: m.OfflineTrial }))) : null;
 
 function page(): ReactNode {
-  const path = location.pathname.replace(/\/$/, '');
-  if (ScanTrial && path === '/trial/scan') return <ScanTrial />;
-  if (OfflineTrial && path === '/trial/offline') return <OfflineTrial />;
+  const path = location.pathname.slice(import.meta.env.BASE_URL.length).replace(/\/$/, '');
+  if (ScanTrial && path === 'trial/scan') return <ScanTrial />;
+  if (OfflineTrial && path === 'trial/offline') return <OfflineTrial />;
   return <h1>Jumlisha</h1>;
 }
 

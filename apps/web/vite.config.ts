@@ -3,9 +3,12 @@ import { defineConfig } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
 const trials = (process.env.TRIAL_PAGES ?? '').split(',');
+const base = process.env.BASE_PATH ?? '/';
 const api = { '/api': 'http://127.0.0.1:3300' };
 
 export default defineConfig({
+  // Where the app lives on its host, with a slash at both ends.
+  base,
   define: {
     __SCAN_TRIAL__: trials.includes('scan'),
     __OFFLINE_TRIAL__: trials.includes('offline'),
@@ -21,13 +24,13 @@ export default defineConfig({
       manifest: {
         name: 'Jumlisha',
         short_name: 'Jumlisha',
-        start_url: '/',
+        start_url: base,
         display: 'standalone',
         background_color: '#e6ece7',
         theme_color: '#12352c',
         icons: [
-          { src: '/icon-192.png', sizes: '192x192', type: 'image/png' },
-          { src: '/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any maskable' },
+          { src: `${base}icon-192.png`, sizes: '192x192', type: 'image/png' },
+          { src: `${base}icon-512.png`, sizes: '512x512', type: 'image/png', purpose: 'any maskable' },
         ],
       },
     }),
