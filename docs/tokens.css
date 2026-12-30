@@ -1,0 +1,39 @@
+/* Jumlisha MVP tokens, from the design files. Default colour set: Msitu. */
+:root {
+  --background:#e6ece7; --card:#ffffff; --muted:#d3ded6; --accent:#12352c; --inverse:#12352c; --bg-panel:#12352c;
+  --foreground:#0e241d; --muted-foreground:#4c5f57; --disabled-foreground:#4c5f57; --accent-foreground:#12352c; --inverse-foreground:#ffffff;
+  --text-on-selected:#ffffff; --text-on-selected-muted:#cbddd6;
+  --border:#d3ded6; --input:#0e241d; --border-strong:#0e241d; --border-brand:#12352c; --ring:#0e241d;
+  --primary:#f7b4c4; --primary-press:#d2a0ac; --primary-foreground:#12352c;
+  --status-paid-soft:#ddf2e4; --status-paid-text:#136038;
+  --status-attention-soft:#fcefc7; --status-attention-text:#6b4700;
+  --status-problem-soft:#fde3de; --status-problem-text:#9c200c;
+  --destructive:#b8260f; --destructive-foreground:#ffffff;
+  --pattern-ground:#12352c; --pattern-motif:#f7b4c4; --pattern-accent:#6fa08f;
+  --overlay:rgb(18 14 15 / .56);
+
+  --space-0:0; --space-2:2px; --space-4:4px; --space-8:8px; --space-12:12px; --space-16:16px; --space-20:20px;
+  --space-24:24px; --space-32:32px; --space-40:40px; --space-48:48px; --space-64:64px;
+  --radius-none:0; --radius-sm:4px; --radius-md:6px; --radius-lg:10px; --radius-tight:6px; --radius-round:24px; --radius-panel:40px; --radius-full:999px;
+
+  --size-control:48px; --size-control-large:64px; --size-tile-height:112px; --size-row-height:64px;
+
+  --font-sans:"Familjen Grotesk", system-ui, sans-serif; /* size/line, weight */
+  --type-total:700 56px/60px var(--font-sans); --type-amount-large:700 36px/40px var(--font-sans); --type-amount-medium:700 22px/28px var(--font-sans);
+  --type-amount-row:600 16px/24px var(--font-sans); --type-page:700 32px/38px var(--font-sans); --type-section:700 24px/30px var(--font-sans);
+  --type-card:700 18px/24px var(--font-sans); --type-body-large:400 18px/28px var(--font-sans); --type-body:400 16px/24px var(--font-sans);
+  --type-strong:600 16px/24px var(--font-sans); --type-button:600 16px/20px var(--font-sans); --type-button-large:700 22px/28px var(--font-sans);
+  --type-label-small:600 14px/20px var(--font-sans); --type-small:400 14px/20px var(--font-sans);
+}
+/* Three round corners and one tight one, bottom left. Check each part in the designs. */
+
+.dark {
+  --background:#081814; --card:#0e2a23; --muted:#1d4a3e; --accent:#2e5f51; --inverse:#e6ece7;
+  --foreground:#ffffff; --muted-foreground:#a9c6bb; --disabled-foreground:#a9c6bb; --accent-foreground:#f7b4c4; --inverse-foreground:#0e241d;
+  --border:#2e5f51; --input:#a9c6bb; --border-strong:#ffffff; --border-brand:#f7b4c4; --ring:#ffffff;
+  --status-paid-soft:#12331f; --status-paid-text:#8fddae;
+  --status-attention-soft:#3a2b08; --status-attention-text:#f6d274;
+  --status-problem-soft:#431610; --status-problem-text:#ffb0a2;
+  --overlay:rgb(18 14 15 / .72);
+}
+.large { --size-control:56px; --size-control-large:76px; --size-tile-height:136px; --size-row-height:76px; }
