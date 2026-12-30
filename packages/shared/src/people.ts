@@ -39,6 +39,11 @@ export type ErrorCode =
   | 'not_allowed'
   | 'not_signed_in'
   | 'invalid'
+  | 'barcode_invalid'
+  | 'barcode_in_use'
+  | 'category_name_in_use'
+  | 'default_category'
+  | 'not_found'
   /** The server failed. Try again. */
   | 'server_fault';
 
@@ -46,6 +51,9 @@ export interface ApiError {
   code: ErrorCode;
   /** For `paused`: when tries may start again. */
   retryAt?: string;
+  /** For `barcode_in_use`: the product that has the code. */
+  productId?: string;
+  productName?: string;
 }
 
 // ---- A1 Register ----
