@@ -1,0 +1,38 @@
+.scan-trial {
+  display: grid;
+  gap: var(--space-12);
+  max-width: 480px;
+  margin: auto;
+}
+.scan-trial button {
+  min-height: var(--size-control-large);
+  border: 0;
+  border-radius: var(--radius-lg);
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font: var(--type-button-large);
+}
+.scan-trial video {
+  width: 100%;
+  max-height: 45vh;
+  object-fit: cover;
+  background: var(--inverse);
+}
+.scan-trial p {
+  margin: 0;
+  font: var(--type-body-large);
+}
+.scan-trial output {
+  font: var(--type-amount-large);
+}
+.scan-trial .valid {
+  color: var(--status-paid-text);
+  font: var(--type-section);
+}
+.scan-trial .invalid,
+.scan-trial [role='alert'] {
+  color: var(--status-problem-text);
+}
+.scan-trial .invalid {
+  font: var(--type-section);
+}

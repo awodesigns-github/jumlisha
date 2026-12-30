@@ -1,0 +1,16 @@
+# The database for development. It listens on this computer only.
+name: jumlisha
+services:
+  db:
+    image: postgres:17-alpine
+    ports: ['127.0.0.1:55432:5432']
+    environment:
+      POSTGRES_DB: jumlisha
+      POSTGRES_PASSWORD: local-development-only
+    volumes: ['db:/var/lib/postgresql/data']
+    healthcheck:
+      test: ['CMD', 'pg_isready', '-h', '127.0.0.1', '-U', 'postgres']
+      interval: 1s
+      retries: 30
+volumes:
+  db:

@@ -1,0 +1,37 @@
+{
+  "name": "jumlisha",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "build": "npm run build -w @jumlisha/shared && npm run build -w @jumlisha/api && npm run build -w @jumlisha/web",
+    "typecheck": "npm run build -w @jumlisha/shared && npm run build -w @jumlisha/api && npm run typecheck -w @jumlisha/web && tsc -p tests",
+    "lint": "eslint .",
+    "test:unit": "vitest run tests/unit",
+    "test:wall": "vitest run tests/business-wall",
+    "db:up": "docker compose up -d --wait",
+    "db:down": "docker compose down",
+    "db:migrate": "node --env-file-if-exists=.env scripts/migrate.mjs",
+    "build:trials": "npm run build -w @jumlisha/shared && npm run build -w @jumlisha/api && TRIAL_PAGES=scan,offline npm run build -w @jumlisha/web",
+    "test:trials": "playwright test",
+    "build:pages": "npm run build -w @jumlisha/shared && BASE_PATH=/jumlisha/ TRIAL_PAGES=scan npm run build -w @jumlisha/web && mkdir -p apps/web/dist/trial/scan && cp apps/web/dist/index.html apps/web/dist/trial/scan/index.html"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10",
+    "@playwright/test": "^1.66.1",
+    "@types/node": "^26",
+    "@types/pg": "^8.23.1",
+    "bwip-js": "^4.11.4",
+    "eslint": "^10",
+    "pg": "^8.23.1",
+    "typescript": "~6.0.0",
+    "typescript-eslint": "^8.79.0",
+    "vitest": "^5.1.2"
+  }
+}
