@@ -13,6 +13,7 @@ export default defineConfig({
   define: {
     __SCAN_TRIAL__: trials.includes('scan'),
     __OFFLINE_TRIAL__: trials.includes('offline'),
+    __SALE_TRIAL__: trials.includes('sale'),
   },
   server: { port: 3301, proxy: api },
   preview: { port: 3301, proxy: api },

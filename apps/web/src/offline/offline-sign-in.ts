@@ -77,7 +77,7 @@ async function remove(store: string, key: IDBValidKey): Promise<void> {
 /** Keeps the Me our server just gave, and who is signed in. Extends that person's key by 14 days. */
 export async function rememberMe(me: Me): Promise<void> {
   try {
-    await write('me', me, me.person.id);
+    await write('me', { me, at: Date.now() } satisfies KeptMe, me.person.id);
     await write('meta', me.person.id, 'current');
     const key = await read<PasswordKey>('key', me.person.id);
     if (key) await write('key', { ...key, ...contactOf(me), roles: { ...key.roles, ...rolesOf(me) }, onlineAt: Date.now() });
@@ -97,14 +97,24 @@ export async function forgetSignedIn(): Promise<void> {
   }
 }
 
-/** The Me kept for whoever was signed in last, or null. */
-export async function lastMe(): Promise<Me | null> {
+interface KeptMe {
+  me: Me;
+  /** When our server gave it, by the device clock. */
+  at: number;
+}
+
+async function lastKept(): Promise<KeptMe | null> {
   try {
     const current = await read<string>('meta', 'current');
-    return current ? ((await read<Me>('me', current)) ?? null) : null;
+    return current ? ((await read<KeptMe>('me', current)) ?? null) : null;
   } catch {
     return null;
   }
+}
+
+/** The Me kept for whoever was signed in last, or null. */
+export async function lastMe(): Promise<Me | null> {
+  return (await lastKept())?.me ?? null;
 }
 
 /**
@@ -126,12 +136,10 @@ export async function openMe(): Promise<{ me: Me | null; from: 'server' | 'devic
     if (current) await remove('key', current.person.id).catch(() => undefined);
     return { me: null, from: 'server' };
   }
-  // No answer, or our server failed: open from the device, if a key has not expired.
-  const me = await lastMe();
-  if (!me) return { me: null, from: 'device' };
-  const key = await read<PasswordKey>('key', me.person.id).catch(() => undefined);
-  if (key && Date.now() - key.onlineAt > OFFLINE_DAYS * DAY_MS) return { me: null, from: 'device' };
-  return { me, from: 'device' };
+  // No answer, or our server failed: open from the device, for 14 days after the server last answered.
+  const kept = await lastKept();
+  if (!kept || Date.now() - kept.at > OFFLINE_DAYS * DAY_MS) return { me: null, from: 'device' };
+  return { me: kept.me, from: 'device' };
 }
 
 // ---- Password keys ----

@@ -21,6 +21,7 @@ import { useCallback, useEffect, useSyncExternalStore } from 'react';
 import { api, ApiFailure, asFailure } from '../screens/api';
 import { useSession } from '../screens/session';
 import { barcodeIn, indexOf } from './product-search';
+import { askLastingStorage } from './storage';
 
 export { hasBarcode, searchProducts } from './product-search';
 
@@ -141,10 +142,20 @@ async function readDevice(c: Copy): Promise<void> {
 
 // ---- The copy ----
 
-/** Only what the till needs. Cost stays on the server. */
+/**
+ * Only what the till needs. Cost stays on the server. Stock left is kept when the server gave it
+ * (only to people who may see stock); screens show it only to them.
+ */
 function withoutCost(product: Product): Product {
   const variants = product.variants.map(
-    (variant): Variant => ({ id: variant.id, optionValues: variant.optionValues, price: variant.price, barcodes: variant.barcodes, units: variant.units }),
+    (variant): Variant => ({
+      id: variant.id,
+      optionValues: variant.optionValues,
+      price: variant.price,
+      barcodes: variant.barcodes,
+      units: variant.units,
+      ...(variant.stockOnHand !== undefined ? { stockOnHand: variant.stockOnHand, checkShelf: variant.checkShelf ?? false } : {}),
+    }),
   );
   return { ...product, variants };
 }
@@ -161,8 +172,31 @@ function setList(c: Copy): void {
   if (copy === c) emit();
 }
 
+const PULLED_FROM = 'jumlisha.pulledFrom.';
+
+/**
+ * When the last whole pull of this business's copy started, by the device clock, or 0. Everything the
+ * server had saved before then is in the copy, so a sale it confirmed before then is in its stock left.
+ */
+export function copyPulledFrom(businessId: string): number {
+  try {
+    return Number(localStorage.getItem(PULLED_FROM + businessId) ?? 0);
+  } catch {
+    return 0;
+  }
+}
+
+const pulledListeners = new Set<(businessId: string) => void>();
+
+/** Called after each whole pull of a copy. For the stock left in sale-store.ts. */
+export function onCopyPulled(listener: (businessId: string) => void): () => void {
+  pulledListeners.add(listener);
+  return () => pulledListeners.delete(listener);
+}
+
 async function pull(c: Copy): Promise<void> {
   await c.ready;
+  const startedAt = Date.now();
   for (;;) {
     const page = await api.productPage(c.cursor ?? undefined);
     if (copy !== c) return;
@@ -177,7 +211,18 @@ async function pull(c: Copy): Promise<void> {
     if (!page.more) break;
   }
   c.failure = null;
+  try {
+    localStorage.setItem(PULLED_FROM + c.businessId, String(startedAt));
+  } catch {
+    // Without it, stock left counts this device's sent sales until the next pull.
+  }
   setList(c);
+  pulledListeners.forEach((listener) => listener(c.businessId));
+}
+
+/** Asks the server what changed, for example after this device's sales were saved there. Never throws. */
+export function refreshProductCopy(): void {
+  if (copy) quietly(refresh(copy));
 }
 
 /** Asks the server for what changed. Two asks at once become one ask, then one more. */
@@ -243,18 +288,6 @@ function refreshCategories(c: Copy): Promise<void> {
 
 const quietly = (work: Promise<void>) => void work.catch(() => undefined);
 
-let askedForStorage = false;
-
-/** Asks once for each time the app opens that the browser keep our data when space runs short. */
-async function askLastingStorage(): Promise<void> {
-  if (askedForStorage) return;
-  askedForStorage = true;
-  try {
-    if (navigator.storage && !(await navigator.storage.persisted())) await navigator.storage.persist();
-  } catch {
-    // Not offered by this browser. The copy still works; it may be cleared under pressure.
-  }
-}
 
 /**
  * Chooses whose products the device holds in memory: the session's current business, or null when
