@@ -1,0 +1,14 @@
+// A test-only page: the real sale trial page of apps/web, with the device's sale store, sign-in
+// and products copy reachable from Playwright as window.lib, so a test can stop in the middle of
+// a sale. Built and served by the root playwright.config.ts on port 3302. Never part of the app.
+import { createElement } from 'react';
+import { createRoot } from 'react-dom/client';
+// The sale store first: the offline modules import each other in a circle (through
+// screens/session.tsx), and work only when sale-store.ts starts the circle.
+import * as sales from '../../../apps/web/src/offline/sale-store';
+import * as copy from '../../../apps/web/src/offline/products-copy';
+import * as signIn from '../../../apps/web/src/offline/offline-sign-in';
+import { SaleTrial } from '../../../apps/web/src/offline/sale-trial';
+
+Object.assign(window, { lib: { copy, sales, signIn } });
+createRoot(document.getElementById('root')!).render(createElement(SaleTrial));

@@ -7,5 +7,7 @@
     "noEmit": true,
     "types": ["node"]
   },
-  "include": [".", "../playwright.config.ts", "../vitest.config.ts"]
+  "include": [".", "../playwright.config.ts", "../vitest.config.ts"],
+  // The power cut page is built by Vite with the app's own settings, and typechecked with the app.
+  "exclude": ["offline/harness"]
 }
