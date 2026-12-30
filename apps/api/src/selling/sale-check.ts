@@ -194,38 +194,35 @@ export function checkSums(sale: SaleIn): Sums {
 }
 
 /**
- * The share of the sale discount in each line. A line's discount is its own discount plus its
- * share, and the share was worked out from the line's total after its own discount, which the
- * device does not send. That total is the line's total plus its share, so the shares are the ones
- * that shareDiscount gives back unchanged. Null when there are none within the line discounts.
+ * The share of the sale discount in each line, worked out as the device does: shareDiscount over
+ * each line's total after its own discount. A line carries its own discount plus its share, and the
+ * device does not send them apart. Each line's total after its own discount is its total plus its
+ * share, so the right shares are the ones shareDiscount gives back unchanged from those totals.
+ * Tried first: no line has its own discount, so the shares come from the lines before any
+ * discount. Then, for lines with their own discount, settling from there. Null when no shares fit.
  */
 export function findShares(totals: readonly number[], discounts: readonly number[], saleDiscount: number): number[] | null {
   if (saleDiscount === 0) return totals.map(() => 0);
-  const sum = totals.reduce((a, b) => a + b, 0);
-  if (sum === 0) {
-    // Every line is fully discounted: any split within the line discounts gives itself back.
-    let left = saleDiscount;
-    const shares = discounts.map((discount) => {
-      const share = Math.min(discount, left);
-      left -= share;
-      return share;
-    });
-    return left === 0 ? shares : null;
-  }
-  const give = (shares: readonly number[]): number[] | null => {
+  const give = (from: readonly number[]): number[] | null => {
     try {
-      return shareDiscount(totals.map((total, i) => total + shares[i]!), saleDiscount);
+      return shareDiscount(from, saleDiscount);
     } catch {
       return null;
     }
   };
-  // Start from each line's part of the sale discount, then settle.
-  let shares: number[] | null = totals.map((total) => Number((BigInt(total) * BigInt(saleDiscount)) / BigInt(sum)));
+  const fits = (shares: readonly number[]): boolean => {
+    if (shares.some((share, i) => share > discounts[i]!)) return false;
+    const back = give(totals.map((total, i) => total + shares[i]!));
+    return back !== null && back.every((share, i) => share === shares[i]);
+  };
+  let shares = give(totals.map((total, i) => total + discounts[i]!));
+  const seen = new Set<string>();
   for (let i = 0; shares && i < 50; i++) {
-    const next: number[] | null = give(shares);
-    if (!next) return null;
-    if (next.every((one, j) => one === shares![j])) return shares.every((one, j) => one <= discounts[j]!) ? shares : null;
-    shares = next;
+    if (fits(shares)) return shares;
+    const key = shares.join(',');
+    if (seen.has(key)) return null;
+    seen.add(key);
+    shares = give(totals.map((total, j) => total + shares![j]!));
   }
   return null;
 }

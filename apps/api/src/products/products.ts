@@ -99,36 +99,35 @@ export async function loadProducts(db: pg.PoolClient, ids: string[], roles: read
   if (ids.length === 0) return [];
   const seeCost = can(roles, 'see_cost');
   const seeStock = can(roles, 'see_stock');
-  const [products, variants, units, barcodes, stock] = await Promise.all([
-    db.query<ProductRow>(
-      `select id, name, category_id, base_unit, is_counted, low_at, tax_category, status, updated_at
-       from product where id = any($1)`,
-      [ids],
-    ),
-    db.query<VariantRow>(
-      `select id, product_id, option_values, price, cost from variant
-       where product_id = any($1) and retired_at is null order by position, created_at, id`,
-      [ids],
-    ),
-    db.query<UnitRow>(
-      `select u.id, u.variant_id, u.name, u.contains, u.price from unit u join variant v on v.id = u.variant_id
-       where v.product_id = any($1) and v.retired_at is null and u.retired_at is null order by u.position, u.created_at, u.id`,
-      [ids],
-    ),
-    db.query<BarcodeRow>(
-      `select b.code, b.variant_id, b.unit_id from barcode b join variant v on v.id = b.variant_id
-       left join unit u on u.id = b.unit_id
-       where v.product_id = any($1) and v.retired_at is null and u.retired_at is null order by b.created_at, b.code`,
-      [ids],
-    ),
-    seeStock
-      ? db.query<{ variant_id: string; on_hand: string }>(
-          `select m.variant_id, sum(m.quantity)::text as on_hand from stock_movement m join variant v on v.id = m.variant_id
-           where v.product_id = any($1) group by m.variant_id`,
-          [ids],
-        )
-      : null,
-  ]);
+  // One after another: one client runs one query at a time.
+  const products = await db.query<ProductRow>(
+    `select id, name, category_id, base_unit, is_counted, low_at, tax_category, status, updated_at
+     from product where id = any($1)`,
+    [ids],
+    );
+  const variants = await db.query<VariantRow>(
+    `select id, product_id, option_values, price, cost from variant
+     where product_id = any($1) and retired_at is null order by position, created_at, id`,
+    [ids],
+    );
+  const units = await db.query<UnitRow>(
+    `select u.id, u.variant_id, u.name, u.contains, u.price from unit u join variant v on v.id = u.variant_id
+     where v.product_id = any($1) and v.retired_at is null and u.retired_at is null order by u.position, u.created_at, u.id`,
+    [ids],
+    );
+  const barcodes = await db.query<BarcodeRow>(
+    `select b.code, b.variant_id, b.unit_id from barcode b join variant v on v.id = b.variant_id
+     left join unit u on u.id = b.unit_id
+     where v.product_id = any($1) and v.retired_at is null and u.retired_at is null order by b.created_at, b.code`,
+    [ids],
+    );
+  const stock = seeStock
+    ? await db.query<{ variant_id: string; on_hand: string }>(
+        `select m.variant_id, sum(m.quantity)::text as on_hand from stock_movement m join variant v on v.id = m.variant_id
+         where v.product_id = any($1) group by m.variant_id`,
+        [ids],
+      )
+    : null;
   const onHand = new Map(stock?.rows.map((row) => [row.variant_id, Number(row.on_hand)]));
   const byId = new Map(products.rows.map((row) => [row.id, row]));
   return ids.flatMap((id) => {

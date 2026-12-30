@@ -266,7 +266,9 @@ export class SellingController {
         // The same sale arrived at this same moment and is kept; or the number belongs to another sale.
         const again = await this.known(db, sale);
         if (again) return again;
-        throw refuse('invalid', 'number_used', 409);
+        const taken = await db.query('select from sale where till_id = $1 and number = $2', [sale.tillId, sale.number]);
+        // Otherwise the id is another business's, which is never named.
+        throw refuse('invalid', taken.rowCount ? 'number_used' : 'id_used', 409);
       }
 
       for (const [position, line] of sale.lines.entries()) {
