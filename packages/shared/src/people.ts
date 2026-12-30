@@ -1,0 +1,217 @@
+/**
+ * Phase 1: People. The shapes the app and the server agree on for A1, C1, C2 and A4.
+ * Every address is under /api. The session is an httpOnly cookie on the same site as the app.
+ */
+import type { Role } from './rights.js';
+
+export const PASSWORD_MIN_LENGTH = 10;
+export const CODE_LENGTH = 6;
+export const CODE_MINUTES = 10;
+export const CODE_TRIES = 5;
+export const SIGN_IN_TRIES = 5;
+export const SIGN_IN_PAUSE_MINUTES = 15;
+export const INVITATION_HOURS = 24;
+export const LOCK_AFTER_IDLE_MINUTES = 5;
+export const UNDO_SECONDS = 6;
+
+export const BUSINESS_KINDS = ['supermarket', 'mini_market', 'shop', 'cafe'] as const;
+export type BusinessKind = (typeof BUSINESS_KINDS)[number];
+export type Language = 'en' | 'sw';
+
+/** Phone numbers are kept as +255 followed by 9 digits. */
+export function normalisePhone(input: string): string | null {
+  const digits = input.replace(/[\s\-()]/g, '');
+  const match = /^(?:\+?255|0)?([67]\d{8})$/.exec(digits);
+  return match ? `+255${match[1]}` : null;
+}
+
+/** Same message for a wrong person and a wrong password. The app shows the text for `code`. */
+export type ErrorCode =
+  | 'wrong_sign_in'
+  | 'paused'
+  | 'wrong_code'
+  | 'code_expired'
+  | 'too_many_codes'
+  | 'weak_password'
+  | 'phone_in_use'
+  | 'invitation_used'
+  | 'invitation_expired'
+  | 'not_allowed'
+  | 'not_signed_in'
+  | 'invalid';
+
+export interface ApiError {
+  code: ErrorCode;
+  /** For `paused`: when tries may start again. */
+  retryAt?: string;
+}
+
+// ---- A1 Register ----
+
+/** POST /api/register/start → CodeSent. Sends an SMS code to the phone. */
+export interface RegisterStart {
+  fullName: string;
+  phone: string;
+  email?: string;
+  language: Language;
+}
+
+export interface CodeSent {
+  challengeId: string;
+  /** Last digits only, for "We sent a code to ••• 456". */
+  phoneEnd: string;
+}
+
+/** POST /api/codes/check → 204. Tells the app the code is right before the password screen. */
+export interface CodeCheck {
+  challengeId: string;
+  code: string;
+}
+
+/** POST /api/register/finish → Me, and sets the session. Creates the business, one branch, till 1 and "Other". */
+export interface RegisterFinish extends CodeCheck {
+  password: string;
+  businessName: string;
+  businessKind: BusinessKind;
+  deviceId: string;
+}
+
+// ---- C2 Sign in and unlock ----
+
+/** POST /api/sign-in → SignInResult. */
+export interface SignIn {
+  /** Phone or email. */
+  login: string;
+  password: string;
+  deviceId: string;
+}
+
+export type SignInResult =
+  | { status: 'signed_in'; me: Me }
+  /** A device the person has not used before. Finish with POST /api/sign-in/code. */
+  | { status: 'needs_code'; challengeId: string; phoneEnd: string };
+
+/** POST /api/sign-in/code → Me. */
+export type SignInCode = CodeCheck;
+
+/** POST /api/unlock → 204. The person already signed in on this device types the password again. */
+export interface Unlock {
+  password: string;
+}
+
+/** POST /api/sign-out → 204. Ends the session on the server. */
+
+/** POST /api/business → Me. Chooses which business the session works in. */
+export interface ChooseBusiness {
+  businessId: string;
+}
+
+// ---- Who is signed in ----
+
+/** GET /api/me → Me, or 401. */
+export interface Me {
+  person: { id: string; fullName: string; phone: string; email: string | null; language: Language };
+  /** Every business the person belongs to and is active in. */
+  businesses: { id: string; name: string; roles: Role[] }[];
+  /** Null until one is chosen when there is more than one. */
+  current: CurrentBusiness | null;
+}
+
+export interface CurrentBusiness {
+  id: string;
+  name: string;
+  kind: BusinessKind;
+  isLive: boolean;
+  roles: Role[];
+  /** For the cashier role, 0 to 100. */
+  discountLimitPercent: number;
+}
+
+// ---- C1 Invitations ----
+
+/** POST /api/invitations → InvitationSent. Sends an SMS with the link. */
+export interface InvitationNew {
+  /** Phone or email. */
+  contact: string;
+  roles: Role[];
+  /** Only for an onboarding helper. */
+  endsAt?: string;
+}
+
+export interface InvitationSent {
+  id: string;
+  expiresAt: string;
+}
+
+/**
+ * GET /api/invitations/:token → InvitationView. Seen before sign-in, so it never names staff.
+ * Refused with invitation_used or invitation_expired.
+ */
+export interface InvitationView {
+  businessName: string;
+  roles: Role[];
+  /** True if the contact already has an account: show Sign in, never registration. */
+  hasAccount: boolean;
+}
+
+/** POST /api/invitations/:token/register → CodeSent. For a contact without an account. */
+export interface InvitationRegisterStart {
+  fullName: string;
+  language: Language;
+}
+
+/** POST /api/invitations/:token/register/finish → Me, and sets the session. */
+export interface InvitationRegisterFinish extends CodeCheck {
+  password: string;
+  deviceId: string;
+}
+
+/** POST /api/invitations/:token/accept → Me. The signed-in person joins. */
+
+// ---- A4 People and roles ----
+
+/**
+ * waiting: accepted a manager or owner role, and waits until an owner confirms.
+ * invited: has a link that is not used yet.
+ */
+export type MemberStatus = 'active' | 'waiting' | 'invited' | 'removed';
+
+/** GET /api/people → Member[]. Only for people who may invite. */
+export interface Member {
+  /** The membership id, or the invitation id when status is invited. */
+  id: string;
+  fullName: string | null;
+  contact: string;
+  roles: Role[];
+  status: MemberStatus;
+  endsAt: string | null;
+  isYou: boolean;
+}
+
+/** PUT /api/people/:id/roles → Member. Attach or detach. An empty list removes the person. */
+export interface RolesChange {
+  roles: Role[];
+}
+
+/** POST /api/people/:id/confirm → Member. An owner confirms a waiting manager or owner. */
+export interface ConfirmMember {
+  password: string;
+}
+
+/** GET /api/roles → RoleSetting[]. PUT /api/roles/:role → RoleSetting, owner only. */
+export interface RoleSetting {
+  role: Role;
+  /** Only cashier has a limit in the MVP. Null means no limit. */
+  discountLimitPercent: number | null;
+}
+
+/** Who may attach which role. A manager attaches cashier and stock keeper only. */
+export function canAttach(by: readonly Role[], role: Role): boolean {
+  if (by.includes('owner')) return true;
+  return by.includes('manager') && (role === 'cashier' || role === 'stock_keeper');
+}
+
+/** Manager and owner roles wait for an owner to confirm them with a password. */
+export function needsOwnerConfirm(roles: readonly Role[]): boolean {
+  return roles.includes('manager') || roles.includes('owner');
+}
