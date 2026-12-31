@@ -17,9 +17,13 @@ export function done(change: IDBTransaction): Promise<void> {
 }
 
 /** Opens a database, giving it its stores the first time. Another window that wants a newer version may close it. */
-export async function openDatabase(name: string, version: number, upgrade: (db: IDBDatabase, from: number) => void): Promise<IDBDatabase> {
+export async function openDatabase(
+  name: string,
+  version: number,
+  upgrade: (db: IDBDatabase, from: number, change: IDBTransaction) => void,
+): Promise<IDBDatabase> {
   const opening = indexedDB.open(name, version);
-  opening.onupgradeneeded = (event) => upgrade(opening.result, event.oldVersion);
+  opening.onupgradeneeded = (event) => upgrade(opening.result, event.oldVersion, opening.transaction!);
   const db = await result(opening);
   db.onversionchange = () => db.close();
   return db;

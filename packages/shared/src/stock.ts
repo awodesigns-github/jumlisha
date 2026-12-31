@@ -18,6 +18,14 @@ export interface StockLevel {
   isLow: boolean;
 }
 
+export interface StockPage {
+  /** The business of the session, as in ProductPage. */
+  businessId: string;
+  levels: StockLevel[];
+  cursor: string;
+  more: boolean;
+}
+
 /** GET /api/stock/:variantId/movements → StockMovement[], newest first, for the product page. */
 export interface StockMovement {
   id: string;
@@ -90,6 +98,7 @@ export interface ImportRow {
   /** The row number in the file, for "Needs a look". */
   row: number;
   name: string;
+  /** As typed in the file. "1,500", "1 500", "TSh 1,500" and "1500.00" all mean 1,500 shillings; "1500.50" is not whole. */
   price: string;
   cost?: string;
   barcode?: string;

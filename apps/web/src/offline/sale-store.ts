@@ -4,11 +4,17 @@
  * One IndexedDB database per business, `sales-<business id>`, holding:
  * - meta: this device's till (POST /api/tills/this-device, once, with internet) and how many tills the shop has.
  * - shift, sale, movement: only ever added. A sale holds its lines and payments as sent.
- * - waiting: what is still to send, in order: shifts, sales and parked sales.
+ * - waiting: what is still to send, in order: shifts, sales, parked sales, counts, count lines and shelf checks.
  * - aside: what the server refused, with its reason, for the owner. Never dropped.
  * - confirmed: when the server confirmed each sale, for the stock left.
  * - draft: the open sale of each person, written on every change, so a closed app brings it back.
  * - parked: parked sales of this device.
+ * - count, countLine: counts made on this device and their lines (count-store.ts).
+ * - shelfCheck: shelf checks made on this device, with the server's answer once sent (shelf-store.ts).
+ *
+ * Practice sales count on their own (phase 4, decision 6): P1, P2 … on each till, from the
+ * `practice` index, and never use a number of the real counter (`real` index). Version 1 kept one
+ * counter for both; the sales it numbered stay on the real counter, so no real number is used twice.
  *
  * Finishing a sale writes the sale, its stock movements, one waiting entry and the end of the
  * draft in ONE transaction with strict durability, before anything else happens. Sending comes after.
@@ -17,8 +23,8 @@
  * session's person. Another person's entries wait until they sign in on this device again.
  */
 import {
-  type Approval, type ApprovalAction, type ApprovalToken, type Me, type PaymentMethod, type Product, type ReferenceUse, type Role,
-  type Sale, type SaleSaved, type ShiftOpened, type Till, type Variant,
+  can, type Approval, type ApprovalAction, type ApprovalToken, type CountLine, type CountResult, type Me, type PaymentMethod, type Product,
+  type ReferenceUse, type Role, type Sale, type SaleSaved, type ShelfCheckSaved, type ShiftOpened, type Till, type Variant,
 } from '@jumlisha/shared';
 import { useSyncExternalStore } from 'react';
 import { deviceId } from '../screens/api';
@@ -33,6 +39,7 @@ import {
 } from './sale-math';
 import { ask, reasonOf, subscribeOnline, onlineLabel, type Answered } from './server';
 import { askLastingStorage } from './storage';
+import { chooseStockCopy, levelOnDevice, onStockPulled, refreshStock, stockPulledFrom } from './stock-copy';
 
 export type { Draft, DraftLine, DraftPayment, ItemToAdd, PaymentProblem, Totals } from './sale-math';
 export { percentOf } from '@jumlisha/shared';
@@ -49,6 +56,10 @@ interface KeptSale {
   personId: string;
   /** References of a real sale's payments, for "used before". Empty for a practice sale. */
   refs: string[];
+  /** [till, number] on the real counter. Set for real sales, and for practice sales numbered by version 1. */
+  realKey?: [string, number];
+  /** [till, number] on the practice counter: P1, P2 … */
+  practiceKey?: [string, number];
 }
 
 interface Movement {
@@ -60,9 +71,10 @@ interface Movement {
   deviceTime: string;
 }
 
-export type WaitingKind = 'shift' | 'sale' | 'parked';
+export type WaitingKind = 'shift' | 'sale' | 'parked' | 'count' | 'countLines' | 'shelfCheck';
 
-interface Waiting {
+/** One entry of the waiting list. For count-store.ts and shelf-store.ts in this folder. */
+export interface Waiting {
   position?: number;
   kind: WaitingKind;
   id: string;
@@ -115,8 +127,10 @@ interface Store {
   tillCount: number;
   shift: KeptShift | null;
   draft: Draft;
-  /** Variant id to base units taken by this device's sales that the device copy does not count yet. */
+  /** Variant id to base units of this device's sales (and accepted counts) the products copy does not count yet. */
   pending: Map<string, number>;
+  /** The same for the stock copy (stock-copy.ts), which is pulled at other times. */
+  pendingStock: Map<string, number>;
   waiting: number;
   aside: number;
   parked: ParkedOnDevice[];
@@ -192,18 +206,40 @@ function knownBusinesses(): string[] {
 function openSales(businessId: string): Promise<IDBDatabase> {
   const known = knownBusinesses();
   if (!known.includes(businessId)) localStorage.setItem(BUSINESSES, JSON.stringify([...known, businessId]));
-  return openDatabase(`sales-${businessId}`, 1, (db) => {
-    db.createObjectStore('meta');
-    db.createObjectStore('shift', { keyPath: 'id' }).createIndex('person', 'personId');
-    const sales = db.createObjectStore('sale', { keyPath: 'id' });
-    sales.createIndex('number', ['sale.tillId', 'sale.number'], { unique: true });
-    sales.createIndex('refs', 'refs', { multiEntry: true });
-    db.createObjectStore('movement', { keyPath: 'id' }).createIndex('sale', 'saleId');
-    db.createObjectStore('waiting', { keyPath: 'position', autoIncrement: true });
-    db.createObjectStore('aside', { keyPath: 'position' });
-    db.createObjectStore('confirmed', { keyPath: 'id' }).createIndex('at', 'at');
-    db.createObjectStore('draft', { keyPath: 'personId' });
-    db.createObjectStore('parked', { keyPath: 'id' });
+  return openDatabase(`sales-${businessId}`, 2, (db, from, change) => {
+    if (from < 1) {
+      db.createObjectStore('meta');
+      db.createObjectStore('shift', { keyPath: 'id' }).createIndex('person', 'personId');
+      const sales = db.createObjectStore('sale', { keyPath: 'id' });
+      sales.createIndex('number', ['sale.tillId', 'sale.number'], { unique: true });
+      sales.createIndex('refs', 'refs', { multiEntry: true });
+      db.createObjectStore('movement', { keyPath: 'id' }).createIndex('sale', 'saleId');
+      db.createObjectStore('waiting', { keyPath: 'position', autoIncrement: true });
+      db.createObjectStore('aside', { keyPath: 'position' });
+      db.createObjectStore('confirmed', { keyPath: 'id' }).createIndex('at', 'at');
+      db.createObjectStore('draft', { keyPath: 'personId' });
+      db.createObjectStore('parked', { keyPath: 'id' });
+    }
+    if (from < 2) {
+      // Phase 4: practice sales get their own counter. Every sale already kept stays on the real one.
+      const sales = change.objectStore('sale');
+      sales.deleteIndex('number');
+      sales.createIndex('real', 'realKey', { unique: true });
+      sales.createIndex('practice', 'practiceKey', { unique: true });
+      const walk = sales.openCursor();
+      walk.onsuccess = () => {
+        const cursor = walk.result;
+        if (!cursor) return;
+        const kept = cursor.value as KeptSale;
+        cursor.update({ ...kept, realKey: [kept.sale.tillId, kept.sale.number] } satisfies KeptSale);
+        cursor.continue();
+      };
+      db.createObjectStore('count', { keyPath: 'id' }).createIndex('person', 'personId');
+      const lines = db.createObjectStore('countLine', { keyPath: 'id' });
+      lines.createIndex('count', 'countId');
+      lines.createIndex('countVariant', ['countId', 'variantId'], { unique: true });
+      db.createObjectStore('shelfCheck', { keyPath: 'id' }).createIndex('category', 'check.categoryId');
+    }
   });
 }
 
@@ -290,9 +326,11 @@ export function chooseSaleStore(me: Me | null): void {
     // Roles or the cashier's limit may have changed.
     store.roles = me!.current!.roles;
     store.discountLimitPercent = me!.current!.discountLimitPercent;
+    chooseStockCopy(businessId, store.roles);
     emit();
     return;
   }
+  chooseStockCopy(businessId, me?.current?.roles ?? []);
   const old = store;
   store = null;
   readyFlag = false;
@@ -310,6 +348,7 @@ export function chooseSaleStore(me: Me | null): void {
       shift: null,
       draft: emptyDraft({ businessId, personId, tillId: '' }),
       pending: new Map(),
+      pendingStock: new Map(),
       waiting: 0,
       aside: 0,
       parked: [],
@@ -593,12 +632,15 @@ export async function finishSale(): Promise<Finished> {
   const write = strict(db, ['sale', 'movement', 'waiting', 'draft', 'parked']);
   const saved = done(write);
   const sales = write.objectStore('sale');
-  const last = await result(sales.index('number').openKeyCursor(IDBKeyRange.bound([till.id, 0], [till.id, Infinity]), 'prev'));
+  // A practice sale counts on its own: P1, P2 … It never uses up a real slip number.
+  const counter = fixed.isPractice ? 'practice' : 'real';
+  const last = await result(sales.index(counter).openKeyCursor(IDBKeyRange.bound([till.id, 0], [till.id, Infinity]), 'prev'));
   const number = last ? (last.key as [string, number])[1] + 1 : 1;
   const deviceTime = new Date().toISOString();
   const sale = saleOf(fixed, shiftId, number, deviceTime);
   const refs = sale.isPractice ? [] : [...new Set(sale.payments.flatMap((one) => (one.reference ? [one.reference] : [])))];
-  sales.add({ id: sale.id, sale, personId: s.personId, refs } satisfies KeptSale);
+  const key: [string, number] = [till.id, number];
+  sales.add({ id: sale.id, sale, personId: s.personId, refs, ...(sale.isPractice ? { practiceKey: key } : { realKey: key }) } satisfies KeptSale);
   const movements: Movement[] = sale.isPractice
     ? []
     : fixed.lines.map((line) => ({ id: crypto.randomUUID(), saleId: sale.id, variantId: line.variantId, quantity: -baseQuantity(line), deviceTime }));
@@ -614,7 +656,10 @@ export async function finishSale(): Promise<Finished> {
   }
 
   if (store === s) {
-    movements.forEach((one) => s.pending.set(one.variantId, (s.pending.get(one.variantId) ?? 0) + one.quantity));
+    for (const one of movements) {
+      s.pending.set(one.variantId, (s.pending.get(one.variantId) ?? 0) + one.quantity);
+      s.pendingStock.set(one.variantId, (s.pendingStock.get(one.variantId) ?? 0) + one.quantity);
+    }
     s.waiting++;
     s.draft = emptyDraft({ businessId: s.businessId, personId: s.personId, tillId: till.id });
     emit();
@@ -691,25 +736,49 @@ export async function resumeParked(parkedId: string): Promise<Draft> {
 
 // ---- Stock left ----
 
+/** An accepted count as count-store.ts keeps it: only what stock left needs here. */
+interface AcceptedCount {
+  acceptedAtMs: number | null;
+  result: CountResult | null;
+}
+
 async function loadPending(s: Store): Promise<void> {
   if (!s.db) return;
-  const read = s.db.transaction(['waiting', 'aside', 'confirmed', 'movement']);
-  const [waiting, aside, recent] = await Promise.all([
+  const productsFrom = copyPulledFrom(s.businessId);
+  // Before the stock copy was ever pulled it holds nothing, so it needs nothing older than the products copy.
+  const stockFrom = stockPulledFrom(s.businessId) || productsFrom;
+  const read = s.db.transaction(['waiting', 'aside', 'confirmed', 'movement', 'count']);
+  const [waiting, aside, recent, counts] = await Promise.all([
     result(read.objectStore('waiting').getAll() as IDBRequest<Waiting[]>),
     result(read.objectStore('aside').getAll() as IDBRequest<SetAside[]>),
-    result(read.objectStore('confirmed').index('at').getAllKeys(IDBKeyRange.lowerBound(copyPulledFrom(s.businessId), true))),
+    result(read.objectStore('confirmed').index('at').getAll(IDBKeyRange.lowerBound(Math.min(productsFrom, stockFrom), true)) as IDBRequest<{ id: string; at: number }[]>),
+    result(read.objectStore('count').getAll() as IDBRequest<AcceptedCount[]>),
   ]);
-  const ids = new Set<string>([
-    ...waiting.filter((one) => one.kind === 'sale').map((one) => one.id),
-    ...aside.filter((one) => one.kind === 'sale').map((one) => one.id),
-    ...(recent as string[]),
-  ]);
+  // Not on the server, or saved there after the copy was pulled: Infinity means "after both".
+  const when = new Map<string, number>();
+  for (const one of [...waiting, ...aside]) if (one.kind === 'sale') when.set(one.id, Infinity);
+  for (const one of recent) if (!when.has(one.id)) when.set(one.id, one.at);
   const moves = read.objectStore('movement').index('sale');
-  const lists = await Promise.all([...ids].map((id) => result(moves.getAll(id) as IDBRequest<Movement[]>)));
+  const lists = await Promise.all([...when.keys()].map((id) => result(moves.getAll(id) as IDBRequest<Movement[]>)));
   const pending = new Map<string, number>();
-  for (const one of lists.flat()) pending.set(one.variantId, (pending.get(one.variantId) ?? 0) + one.quantity);
+  const pendingStock = new Map<string, number>();
+  const add = (map: Map<string, number>, variantId: string, quantity: number) => map.set(variantId, (map.get(variantId) ?? 0) + quantity);
+  for (const one of lists.flat()) {
+    const at = when.get(one.saleId) ?? 0;
+    if (at > productsFrom) add(pending, one.variantId, one.quantity);
+    if (at > stockFrom) add(pendingStock, one.variantId, one.quantity);
+  }
+  // A count accepted after the last pull: its differences are on the server, not yet in the copy.
+  for (const count of counts) {
+    if (count.acceptedAtMs === null || !count.result) continue;
+    for (const line of count.result.lines) {
+      if (count.acceptedAtMs > productsFrom) add(pending, line.variantId, line.difference);
+      if (count.acceptedAtMs > stockFrom) add(pendingStock, line.variantId, line.difference);
+    }
+  }
   if (store !== s) return;
   s.pending = pending;
+  s.pendingStock = pendingStock;
   emit();
 }
 
@@ -718,17 +787,33 @@ export interface StockLeft {
   left: number;
   /** A counted product below zero. */
   checkShelf: boolean;
+  /** A counted product at or below its low level. */
+  isLow: boolean;
 }
 
 /**
- * Stock left of a variant: what the device copy got from the server, plus this device's sales the
- * server has not counted there yet. Null when the device copy has no stock for it (the person may
- * not see stock). Show it only to people who may see stock.
+ * Stock left of a variant: the device's stock copy (or, before it came, the products copy), plus this
+ * device's sales the server has not counted there yet, plus counts accepted since. Null for a person
+ * who may not see stock (a helper), or when the device holds no stock for it.
  */
 export function stockLeft(product: Product, variant: Variant): StockLeft | null {
+  const s = store;
+  if (!s || !can(s.roles, 'see_stock')) return null;
+  const level = levelOnDevice(s.businessId, variant.id);
+  const counted = product.isCounted;
+  const low = (left: number) => counted && product.lowAt !== null && left <= product.lowAt;
+  if (level) {
+    const change = s.pendingStock.get(variant.id) ?? 0;
+    const left = level.onHand + change;
+    return {
+      left,
+      checkShelf: (counted && left < 0) || (change === 0 && level.checkShelf),
+      isLow: product.lowAt !== null ? low(left) : change === 0 && level.isLow,
+    };
+  }
   if (variant.stockOnHand === undefined) return null;
-  const left = variant.stockOnHand + (store?.pending.get(variant.id) ?? 0);
-  return { left, checkShelf: product.isCounted && left < 0 };
+  const left = variant.stockOnHand + (s.pending.get(variant.id) ?? 0);
+  return { left, checkShelf: counted && left < 0, isLow: low(left) };
 }
 
 /** The same by variant id, looking the product up in the device copy. */
@@ -741,10 +826,21 @@ export function stockLeftOf(productId: string, variantId: string): StockLeft | n
 onCopyPulled((businessId) => {
   if (store?.businessId === businessId) void loadPending(store).catch(() => undefined);
 });
+onStockPulled((businessId) => {
+  if (store?.businessId === businessId) void loadPending(store).catch(() => undefined);
+});
+
+/** Reads again what the device adds to stock left, after count-store.ts kept an accepted count. */
+export function reloadPending(): Promise<void> {
+  return store ? loadPending(store).catch(() => undefined) : Promise.resolve();
+}
 
 // ---- Sending ----
 
-type Outcome = { kind: 'saved'; flagged: boolean } | { kind: 'refused'; reason: string; status: number } | { kind: 'later' };
+type Outcome =
+  | { kind: 'saved'; flagged: boolean; answer?: unknown }
+  | { kind: 'refused'; reason: string; status: number }
+  | { kind: 'later' };
 
 function refusedOrLater(answer: Answered): Outcome {
   // Only our server's own refusals set an entry aside. Anything else is tried again.
@@ -753,17 +849,69 @@ function refusedOrLater(answer: Answered): Outcome {
   return { kind: 'later' };
 }
 
-async function sendOne(entry: Waiting): Promise<Outcome> {
-  const path = entry.kind === 'sale' ? '/sales' : entry.kind === 'shift' ? '/shifts' : '/parked-sales';
-  const answer = await ask('POST', path, entry.body);
+const PATHS: Record<Exclude<WaitingKind, 'countLines'>, string> = {
+  sale: '/sales', shift: '/shifts', parked: '/parked-sales', count: '/counts', shelfCheck: '/shelf-checks',
+};
+
+/** The body of a countLines entry: one line of one count. */
+export interface CountLineBody {
+  countId: string;
+  line: CountLine;
+}
+
+async function sendOne(entry: Waiting, batch: Waiting[]): Promise<Outcome> {
+  if (entry.kind === 'countLines') {
+    // Consecutive lines of one count go together. A line counted again replaces the earlier one.
+    const lines = new Map<string, CountLine>();
+    for (const one of batch) lines.set((one.body as CountLineBody).line.id, (one.body as CountLineBody).line);
+    const countId = (entry.body as CountLineBody).countId;
+    const answer = await ask('POST', `/counts/${encodeURIComponent(countId)}/lines`, { lines: [...lines.values()] });
+    if (!answer.answered) return { kind: 'later' };
+    return answer.status === 204 ? { kind: 'saved', flagged: false } : refusedOrLater(answer);
+  }
+  const answer = await ask('POST', PATHS[entry.kind], entry.body);
   if (!answer.answered) return { kind: 'later' };
   if (entry.kind === 'sale' && answer.status === 200) {
     // A Wi-Fi sign-in page also answers 200. Only our server names the sale it saved.
     const body = answer.body as Partial<SaleSaved>;
     return body.saved === entry.id ? { kind: 'saved', flagged: Boolean(body.flagged) } : { kind: 'later' };
   }
-  if (entry.kind !== 'sale' && answer.status === 204) return { kind: 'saved', flagged: false };
+  if (entry.kind === 'shelfCheck' && answer.status === 200) {
+    const body = answer.body as Partial<ShelfCheckSaved> | undefined;
+    return body && 'checkedBefore' in body ? { kind: 'saved', flagged: false, answer: { checkedBefore: body.checkedBefore ?? null } } : { kind: 'later' };
+  }
+  if (entry.kind !== 'sale' && entry.kind !== 'shelfCheck' && answer.status === 204) return { kind: 'saved', flagged: false };
   return refusedOrLater(answer);
+}
+
+/** Lines of the same count by the same person right after `entry`, it included. At most 500. */
+async function batchOf(db: IDBDatabase, entry: Waiting & { position: number }): Promise<(Waiting & { position: number })[]> {
+  if (entry.kind !== 'countLines') return [entry];
+  const next = (await result(
+    db.transaction('waiting').objectStore('waiting').getAll(IDBKeyRange.lowerBound(entry.position), 500) as IDBRequest<(Waiting & { position: number })[]>,
+  ));
+  const countId = (entry.body as CountLineBody).countId;
+  const batch: (Waiting & { position: number })[] = [];
+  for (const one of next) {
+    if (one.kind !== 'countLines' || one.personId !== entry.personId || (one.body as CountLineBody).countId !== countId) break;
+    batch.push(one);
+  }
+  return batch.length ? batch : [entry];
+}
+
+export interface SentEntry {
+  kind: WaitingKind;
+  id: string;
+  /** For a shelf check: ShelfCheckSaved. */
+  answer?: unknown;
+  refused?: string;
+}
+const sentListeners = new Set<(sent: SentEntry) => void>();
+
+/** Called after an entry was confirmed or set aside. For shelf-store.ts and count-store.ts. */
+export function onSent(listener: (sent: SentEntry) => void): () => void {
+  sentListeners.add(listener);
+  return () => sentListeners.delete(listener);
 }
 
 /** 'empty': nothing of this person is left to send. 'later': stopped at an unclear answer. 'busy': another window is sending. */
@@ -774,6 +922,7 @@ async function sendRound(s: Store): Promise<Round> {
   if (!db) return 'empty';
   let after: number | null = null;
   let savedSale = false;
+  let savedCount = false;
   try {
     for (;;) {
       if (store !== s) return 'busy';
@@ -784,27 +933,53 @@ async function sendRound(s: Store): Promise<Round> {
       after = entry.position;
       // Only the person who made it sends it. The rest wait for them.
       if (entry.personId !== s.personId) continue;
-      const outcome = await sendOne(entry);
+      const batch = await batchOf(db, entry);
+      const outcome = await sendOne(entry, batch);
       if (outcome.kind === 'later') return 'later';
-      const write = strict(db, ['waiting', 'aside', 'confirmed']);
+      const at = new Date().toISOString();
+      const write = strict(db, ['waiting', 'aside', 'confirmed', 'shelfCheck']);
       const saved = done(write);
-      if (outcome.kind === 'refused') {
-        write.objectStore('aside').add({ ...entry, reason: outcome.reason, status: outcome.status, at: new Date().toISOString() } satisfies SetAside);
-      } else if (entry.kind === 'sale') {
-        write.objectStore('confirmed').put({ id: entry.id, at: Date.now(), flagged: outcome.flagged });
-        savedSale = true;
+      for (const one of batch) {
+        if (outcome.kind === 'refused') {
+          write.objectStore('aside').add({ ...one, reason: outcome.reason, status: outcome.status, at } satisfies SetAside);
+        } else if (one.kind === 'sale') {
+          write.objectStore('confirmed').put({ id: one.id, at: Date.now(), flagged: outcome.flagged });
+          savedSale = true;
+        } else if (one.kind === 'countLines' || one.kind === 'count') {
+          savedCount = true;
+        }
+        if (one.kind === 'shelfCheck') {
+          const checks = write.objectStore('shelfCheck');
+          const kept = checks.get(one.id);
+          kept.onsuccess = () => {
+            if (!kept.result) return;
+            checks.put(
+              outcome.kind === 'refused'
+                ? { ...kept.result, sentAt: null, refused: outcome.reason }
+                : { ...kept.result, sentAt: at, checkedBefore: (outcome.answer as ShelfCheckSaved).checkedBefore },
+            );
+          };
+        }
+        write.objectStore('waiting').delete(one.position);
       }
-      write.objectStore('waiting').delete(entry.position);
       await saved;
+      after = batch[batch.length - 1]?.position ?? entry.position;
       if (store === s) {
-        s.waiting = Math.max(0, s.waiting - 1);
-        if (outcome.kind === 'refused') s.aside++;
+        s.waiting = Math.max(0, s.waiting - batch.length);
+        if (outcome.kind === 'refused') s.aside += batch.length;
         emit();
+      }
+      for (const one of batch) {
+        const sent: SentEntry = { kind: one.kind, id: one.id };
+        if (outcome.kind === 'refused') sent.refused = outcome.reason;
+        else if (outcome.answer !== undefined) sent.answer = outcome.answer;
+        sentListeners.forEach((listener) => listener(sent));
       }
     }
   } finally {
-    // The server's stock now has these sales; fetch it, so the device copy catches up.
+    // The server's stock now has these sales; fetch it, so the device copies catch up.
     if (savedSale) refreshProductCopy();
+    if (savedSale || savedCount) void refreshStock();
   }
 }
 
@@ -855,6 +1030,32 @@ function kick(): void {
   void sendNow();
 }
 
+// ---- For count-store.ts and shelf-store.ts ----
+
+/** The chosen business and person, once the device was read, with the open database. */
+export interface DeviceWork {
+  businessId: string;
+  personId: string;
+  roles: Role[];
+  db: IDBDatabase;
+}
+
+/** Throws SaleStoreError 'no_business' or 'no_storage'. */
+export async function deviceWork(): Promise<DeviceWork> {
+  const s = current();
+  await s.ready;
+  return { businessId: s.businessId, personId: s.personId, roles: s.roles, db: needDb(s) };
+}
+
+/** After `added` entries were put in the waiting list in a transaction that is on the disk: count them and send. */
+export function queued(work: DeviceWork, added: number): void {
+  if (store?.db === work.db) {
+    store.waiting += added;
+    emit();
+  }
+  kick();
+}
+
 if (typeof window !== 'undefined') {
   addEventListener('online', kick);
   subscribeOnline(() => {
@@ -895,20 +1096,30 @@ export async function unsentCount(personId?: string): Promise<number> {
   return count;
 }
 
-/** The finished sales of this device, newest first, for the slip again and later for returns. */
+/** The finished sales of this till on the device, real and practice, newest first, for the slip again and later for returns. */
 export async function salesOnDevice(limit = 50): Promise<Sale[]> {
   const s = current();
   await s.ready;
   if (!s.db || !s.till) return [];
-  const sales: Sale[] = [];
-  const index = s.db.transaction('sale').objectStore('sale').index('number');
-  let cursor = await result(index.openCursor(IDBKeyRange.bound([s.till.id, 0], [s.till.id, Infinity]), 'prev'));
-  while (cursor && sales.length < limit) {
-    sales.push((cursor.value as KeptSale).sale);
-    cursor.continue();
-    cursor = await result(cursor.request as IDBRequest<IDBCursorWithValue | null>);
-  }
-  return sales;
+  const read = s.db.transaction('sale');
+  const range = IDBKeyRange.bound([s.till.id, 0], [s.till.id, Infinity]);
+  const newest = async (name: 'real' | 'practice') => {
+    const found: Sale[] = [];
+    let cursor = await result(read.objectStore('sale').index(name).openCursor(range, 'prev'));
+    while (cursor && found.length < limit) {
+      found.push((cursor.value as KeptSale).sale);
+      cursor.continue();
+      cursor = await result(cursor.request as IDBRequest<IDBCursorWithValue | null>);
+    }
+    return found;
+  };
+  const [real, practice] = await Promise.all([newest('real'), newest('practice')]);
+  return [...real, ...practice].sort((a, b) => b.deviceTime.localeCompare(a.deviceTime)).slice(0, limit);
+}
+
+/** The number to show for a sale: "P3" for a practice sale, "12" for a real one. */
+export function saleNumberText(sale: Pick<Sale, 'number' | 'isPractice'>): string {
+  return sale.isPractice ? `P${sale.number}` : String(sale.number);
 }
 
 /** For tests and the offline trial: how many sales are on the device, and how many wait or were refused. */

@@ -412,3 +412,8 @@ export function findOnDevice(code: string): { product: Product; variant: Variant
 export function productOnDevice(id: string): Product | undefined {
   return copy?.byId.get(id);
 }
+
+/** Every product of the copy by name, or undefined until the device or the server gave a whole list. Never another business's. */
+export function productsOnDevice(businessId: string): Product[] | undefined {
+  return copy?.businessId === businessId ? copy.list : undefined;
+}
