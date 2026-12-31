@@ -6,11 +6,14 @@ import { ApiException, fail } from '../common/errors.js';
 import * as check from '../common/validate.js';
 import { Address, type Auth, Session, needRight } from '../auth/session.js';
 import { audit } from '../people/me.js';
-import { barcode, money, nullable, optional } from '../products/products.js';
-import { deviceTime, refuse } from '../selling/sale-check.js';
-import { clash, needShelfCheck } from './common.js';
+import { barcode, money, nullable, optional, settleReady } from '../products/products.js';
+import { refuse } from '../selling/sale-check.js';
+import { clash, needShelfCheck, recentTime } from './common.js';
 
-/** Audit actions that mean the person signed in to the business at least once. */
+/**
+ * Audit actions that mean the person signed in to this business at least once. Each is written in
+ * the business chosen or used at that moment, so a sign-in to another business never counts.
+ */
 const SIGNED_IN = ['sign_in', 'register', 'join', 'password_reset'];
 
 @Controller()
@@ -38,7 +41,7 @@ export class OnboardingController {
     const code = optional(input.barcode, nullable(barcode)) ?? null;
     const seenPrice = optional(input.seenPrice, nullable(money)) ?? null;
     const name = optional(input.name, nullable((value) => check.text(value, 120))) ?? null;
-    const time = deviceTime(input.deviceTime);
+    const time = recentTime(input.deviceTime);
     if (result === 'new' ? !name || seenPrice === null : !variantId) throw fail('invalid');
     if (result === 'price_different' && seenPrice === null) throw fail('invalid');
 
@@ -74,9 +77,9 @@ export class OnboardingController {
           );
           // A product waiting for its price has none yet: 0 until the owner accepts one.
           await db.query(
-            `insert into variant (id, business_id, product_id, price, created_by, device_id, device_time)
-             values ($1, current_business(), $2, $3, $4, $5, $6)`,
-            [variantId, productId, ready ? seenPrice : 0, session.personId, session.deviceId, time],
+            `insert into variant (id, business_id, product_id, price, needs_price, created_by, device_id, device_time)
+             values ($1, current_business(), $2, $3, $4, $5, $6, $7)`,
+            [variantId, productId, ready ? seenPrice : 0, !ready, session.personId, session.deviceId, time],
           );
           if (code) {
             await db.query(
@@ -200,13 +203,8 @@ export class OnboardingController {
           [one.variant_id, one.new_price, session.personId, session.deviceId],
         );
         const productId = changed[0]!.product_id;
-        // Ready once no variant of it waits for a price.
-        await db.query(
-          `update product set status = 'ready', updated_at = now() where id = $1 and status = 'needs_price'
-             and not exists (select from price_suggestion s join variant v on v.id = s.variant_id
-                             where v.product_id = $1 and v.retired_at is null and s.decision is null and s.id <> $2)`,
-          [productId, id],
-        );
+        await db.query('update variant set needs_price = false where id = $1 and needs_price', [one.variant_id]);
+        await settleReady(db, productId);
       }
       await db.query('update price_suggestion set decision = $2, decided_by = $3, decided_at = now() where id = $1', [id, decision, session.personId]);
       await audit(db, {
@@ -265,7 +263,7 @@ async function switchList(db: pg.PoolClient): Promise<SwitchList> {
        (select count(*) from price_suggestion where decision is null)::integer as waiting,
        (select count(*) from product where status = 'needs_price')::integer as needs_price,
        (select count(*) from members)::integer as members,
-       (select count(*) from members m where exists (select from audit_event e where e.created_by = m.person_id and e.action = any($1)))::integer as signed_in,
+       (select count(*) from members m where exists (select from audit_event e where e.business_id = current_business() and e.created_by = m.person_id and e.action = any($1)))::integer as signed_in,
        exists (select from sale where is_practice) as practice,
        exists (select from stock_count c where c.accepted_at is not null
                and c.accepted_at > coalesce((select at from last_import), '-infinity')) as counted,

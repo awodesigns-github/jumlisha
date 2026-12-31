@@ -49,7 +49,8 @@ const ACTIONS: [string, string[], number, Act][] = [
     const body = correctionBody(item.variants[0]!.id, 2, 'correction');
     return { answer: await c.post('/stock/corrections', body), added: rows('select from stock_movement where id = $1', [body.id]) };
   }],
-  ['POST /stock/corrections opening', [S, H, M, O], 204, async (c) => {
+  // A helper opens stock only on a product they added (security review of phase 4); see below.
+  ['POST /stock/corrections opening', [S, M, O], 204, async (c) => {
     const fresh = await addProduct(team.owner.client, { name: testName('Mwanzo'), categoryId: shelf });
     const body = correctionBody(fresh.variants[0]!.id, 5, 'opening');
     return { answer: await c.post('/stock/corrections', body), added: rows('select from stock_movement where id = $1', [body.id]) };
@@ -134,5 +135,23 @@ describe.each(ACTIONS)('%s', (_label, allowed, success, act) => {
       expectRefused(answer, person ? 403 : 401, person ? 'not_allowed' : 'not_signed_in');
       expect(await added()).toBe(0);
     }
+  });
+});
+
+describe('an opening by an onboarding helper', () => {
+  test('is allowed on a product the helper added, once, before it has stock', async () => {
+    const own = await addProduct(team.helper.client, { name: testName('Yangu'), price: 500, categoryId: shelf });
+    const body = correctionBody(own.variants[0]!.id, 5, 'opening');
+    expect((await team.helper.client.post('/stock/corrections', body)).status).toBe(204);
+    // The same one again answers the same and adds nothing.
+    expect((await team.helper.client.post('/stock/corrections', body)).status).toBe(204);
+    expect((await admin.query('select from stock_movement where variant_id = $1', [own.variants[0]!.id])).rowCount).toBe(1);
+  });
+
+  test('is refused on a product someone else added', async () => {
+    const theirs = await addProduct(team.owner.client, { name: testName('Yao'), categoryId: shelf });
+    const body = correctionBody(theirs.variants[0]!.id, 5, 'opening');
+    expectRefused(await team.helper.client.post('/stock/corrections', body), 403, 'not_allowed');
+    expect((await admin.query('select from stock_movement where id = $1', [body.id])).rowCount).toBe(0);
   });
 });

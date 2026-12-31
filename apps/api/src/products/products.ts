@@ -324,3 +324,15 @@ export function uniqueRefusal(error: unknown): never {
   if (failure.code === '23514') throw fail('invalid');
   throw error;
 }
+
+/**
+ * A product that waited for its price is ready once none of its live variants still waits.
+ * Each variant waits on its own (variant.needs_price, migration 017).
+ */
+export async function settleReady(db: pg.PoolClient, productId: string): Promise<void> {
+  await db.query(
+    `update product set status = 'ready', updated_at = now() where id = $1 and status = 'needs_price'
+       and not exists (select from variant v where v.product_id = $1 and v.retired_at is null and v.needs_price)`,
+    [productId],
+  );
+}

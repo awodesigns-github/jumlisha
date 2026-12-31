@@ -8,7 +8,7 @@ import { Address, type Auth, Session, needRight } from '../auth/session.js';
 import { audit } from '../people/me.js';
 import { list, whole } from '../products/products.js';
 import { refuse } from '../selling/sale-check.js';
-import { MAX_WHOLE, branchOf } from './common.js';
+import { MAX_STOCK, MAX_WHOLE, branchOf } from './common.js';
 
 /** stock.ts: at most 10,000 rows and 5 MB. main.ts lets this one address take 5 MB. */
 export const IMPORT_ROWS_MAX = 10_000;
@@ -63,7 +63,8 @@ function readRow(row: number, cells: Cells): Good | ImportProblem {
   if (cost === 'not_whole') return 'price_not_whole';
   const stockText = plain(cells.stock);
   const stock = stockText === '' ? 0 : wholeNumber(stockText);
-  if (stock === 'not_whole') return 'stock_not_whole';
+  // More than ten million is a typing mistake, so it waits like a number that is not whole.
+  if (stock === 'not_whole' || stock > MAX_STOCK) return 'stock_not_whole';
   const code = plain(cells.barcode);
   const barcode = code === '' ? null : readBarcode(code);
   if (code !== '' && !barcode) return 'barcode_invalid';
@@ -244,6 +245,18 @@ export class ImportsController {
         id: row.id, fileName: row.file_name, added: row.added, waiting: row.waiting, createdAt: row.created_at.toISOString(),
         undoneAt: row.undone_at?.toISOString() ?? null, canUndo: row.undone_at === null && !row.sold,
       }));
+    });
+  }
+
+  /** The rows of an import that still wait in "Needs a look". */
+  @Get('imports/:id/waiting')
+  async waiting(@Param('id') param: string, @Session() session: Auth): Promise<ImportResult['waiting']> {
+    const business = needRight(session, 'import_list');
+    const batchId = check.uuid(param);
+    return this.database.inBusiness(business.id, async (db) => {
+      const known = await db.query('select from import_batch where id = $1', [batchId]);
+      if (!known.rowCount) throw fail('not_found');
+      return (await this.result(db, batchId)).waiting;
     });
   }
 

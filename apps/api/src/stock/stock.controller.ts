@@ -7,9 +7,11 @@ import { Database } from '../database.js';
 import { fail } from '../common/errors.js';
 import * as check from '../common/validate.js';
 import { type Auth, Session, needRight } from '../auth/session.js';
-import { changedProducts, list, money, nullable, optional, readCursor, whole } from '../products/products.js';
-import { deviceTime, refuse } from '../selling/sale-check.js';
-import { MAX_WHOLE, branchOf, clash, needShelfCheck, seesStock, signedWhole, touchVariants } from './common.js';
+import { changedProducts, list, money, nullable, optional, readCursor } from '../products/products.js';
+import { refuse } from '../selling/sale-check.js';
+import {
+  MAX_STOCK, branchOf, clash, needShelfCheck, recentTime, seesStock, stockQuantity, touchVariants,
+} from './common.js';
 
 const MOVEMENTS_SHOWN = 200;
 
@@ -56,7 +58,8 @@ interface CountLineIn {
   id: string;
   variantId: string;
   counted: number;
-  countedAt: Date;
+  /** As sent; checked against the count's own time. */
+  countedAt: unknown;
 }
 
 @Controller()
@@ -123,7 +126,7 @@ export class StockController {
     const input = check.object(body);
     const id = check.uuid(input.id);
     const supplierName = optional(input.supplierName, nullable((value) => check.text(value, 120))) ?? null;
-    const time = deviceTime(input.deviceTime);
+    const time = recentTime(input.deviceTime);
     const raw = list(input.lines, 500);
     if (raw.length === 0) throw fail('invalid');
     const lines = raw.map((item): DeliveryLineIn => {
@@ -132,7 +135,7 @@ export class StockController {
         id: check.uuid(one.id),
         variantId: check.uuid(one.variantId),
         unitId: optional(one.unitId, nullable(check.uuid)) ?? null,
-        quantity: whole(one.quantity, 1),
+        quantity: stockQuantity(one.quantity, 1),
         unitCost: optional(one.unitCost, nullable(money)) ?? null,
       };
     });
@@ -158,7 +161,7 @@ export class StockController {
       for (const line of lines) {
         const { contains, perPrice } = facts(line);
         const base = line.quantity * contains;
-        if (base > MAX_WHOLE) throw fail('invalid');
+        if (base > MAX_STOCK) throw fail('invalid');
         await db.query(
           `insert into delivery_line (id, business_id, delivery_id, variant_id, unit_id, quantity, base_quantity, unit_cost)
            values ($1, current_business(), $2, $3, $4, $5, $6, $7)`,
@@ -216,17 +219,29 @@ export class StockController {
     const input = check.object(body);
     const reason = input.reason;
     if (reason !== 'damage' && reason !== 'correction' && reason !== 'opening') throw fail('invalid');
+    // An opening by someone who may not change stock: only for a product they added, before it has any stock.
     const business = needRight(session, reason === 'opening' ? 'add_products' : 'change_stock');
+    const changesStock = can(business.roles, 'change_stock');
     const id = check.uuid(input.id);
     const variantId = check.uuid(input.variantId);
-    const quantity = signedWhole(input.quantity);
+    const quantity = stockQuantity(input.quantity, -MAX_STOCK);
     const note = optional(input.note, nullable((value) => check.text(value, 200))) ?? null;
-    const time = deviceTime(input.deviceTime);
+    const time = recentTime(input.deviceTime);
     if (quantity === 0 || (reason === 'damage' && quantity > 0) || (reason === 'opening' && quantity < 0)) throw fail('invalid');
 
     await this.database.inBusiness(business.id, async (db) => {
-      const variant = await db.query('select from variant where id = $1 and retired_at is null', [variantId]);
-      if (!variant.rowCount) throw fail('not_found');
+      const variant = await db.query<{ created_by: string | null; moved: boolean }>(
+        `select p.created_by, exists (select from stock_movement m where m.variant_id = v.id) as moved
+         from variant v join product p on p.id = v.product_id where v.id = $1 and v.retired_at is null for update of v`,
+        [variantId],
+      );
+      if (!variant.rows[0]) throw fail('not_found');
+      const same = await db.query(
+        'select from stock_movement where id = $1 and variant_id = $2 and quantity = $3 and reason = $4 and created_by = $5',
+        [id, variantId, quantity, reason, session.personId],
+      );
+      if (same.rowCount) return;
+      if (!changesStock && (variant.rows[0].created_by !== session.personId || variant.rows[0].moved)) throw fail('not_allowed');
       const branchId = await branchOf(db, session.deviceId);
       const added = await db.query(
         `insert into stock_movement (id, business_id, branch_id, variant_id, quantity, reason, note, created_by, device_id, device_time)
@@ -237,11 +252,6 @@ export class StockController {
         await touchVariants(db, [variantId]);
         return;
       }
-      const same = await db.query(
-        'select from stock_movement where id = $1 and variant_id = $2 and quantity = $3 and reason = $4 and created_by = $5',
-        [id, variantId, quantity, reason, session.personId],
-      );
-      if (same.rowCount) return;
       const opened = await db.query(`select from stock_movement where variant_id = $1 and reason = 'opening'`, [variantId]);
       if (reason === 'opening' && opened.rowCount) throw refuse('invalid', 'opening_done', 409);
       throw fail('invalid', 409);
@@ -257,7 +267,7 @@ export class StockController {
     const input = check.object(body);
     const id = check.uuid(input.id);
     const categoryId = optional(input.categoryId, nullable(check.uuid)) ?? null;
-    const time = deviceTime(input.deviceTime);
+    const time = recentTime(input.deviceTime);
     await this.database.inBusiness(business.id, async (db) => {
       if (categoryId) {
         const known = await db.query('select from category where id = $1', [categoryId]);
@@ -283,16 +293,21 @@ export class StockController {
   async countLines(@Param('id') param: string, @Body() body: unknown, @Session() session: Auth): Promise<void> {
     const business = needRight(session, 'change_stock');
     const countId = check.uuid(param);
-    const raw = list(Array.isArray(body) ? body : check.object(body).lines, 1000);
-    const lines = raw.map((item): CountLineIn => {
+    const rawLines = list(Array.isArray(body) ? body : check.object(body).lines, 1000);
+    const raw = rawLines.map((item): CountLineIn => {
       const one = check.object(item);
-      return { id: check.uuid(one.id), variantId: check.uuid(one.variantId), counted: whole(one.counted, 0), countedAt: deviceTime(one.countedAt) };
+      return { id: check.uuid(one.id), variantId: check.uuid(one.variantId), counted: stockQuantity(one.counted, 0), countedAt: one.countedAt };
     });
-    if (new Set(lines.map((one) => one.id)).size !== lines.length) throw fail('invalid');
-    if (new Set(lines.map((one) => one.variantId)).size !== lines.length) throw fail('invalid');
+    if (new Set(raw.map((one) => one.id)).size !== raw.length) throw fail('invalid');
+    if (new Set(raw.map((one) => one.variantId)).size !== raw.length) throw fail('invalid');
     await this.database.inBusiness(business.id, async (db) => {
-      const { rows } = await db.query<{ accepted_at: Date | null }>('select accepted_at from stock_count where id = $1 for update', [countId]);
+      const { rows } = await db.query<{ accepted_at: Date | null; device_time: Date }>(
+        'select accepted_at, device_time from stock_count where id = $1 for update',
+        [countId],
+      );
       if (!rows[0]) throw fail('not_found');
+      const opened = rows[0].device_time;
+      const lines = raw.map((one) => ({ ...one, countedAt: recentTime(one.countedAt, opened) }));
       if (rows[0].accepted_at) {
         // Lines the count already had are answered the same; anything new comes too late.
         const { rowCount } = await db.query(
@@ -344,7 +359,7 @@ export class StockController {
         );
         for (const line of lines) {
           const expected = Number(line.expected);
-          if (Math.abs(expected) > MAX_WHOLE) throw fail('invalid');
+          if (Math.abs(expected) > 2_147_483_647) throw fail('invalid');
           await db.query('update count_line set expected = $2 where id = $1', [line.id, expected]);
           const difference = line.counted - expected;
           if (difference !== 0) {

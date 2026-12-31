@@ -22,6 +22,7 @@ export async function readMe(db: pg.PoolClient, personId: string, businessId: st
   const chosen = active.find((row) => row.id === businessId);
   if (chosen) {
     await enterBusiness(db, chosen.id);
+    const { rows: ends } = await db.query<{ ends_at: Date | null }>('select ends_at from membership where person_id = $1', [personId]);
     current = {
       id: chosen.id,
       name: chosen.name,
@@ -29,6 +30,7 @@ export async function readMe(db: pg.PoolClient, personId: string, businessId: st
       isLive: chosen.is_live,
       roles: chosen.roles,
       discountLimitPercent: await discountLimit(db, chosen.roles),
+      endsAt: ends[0]?.ends_at?.toISOString() ?? null,
     };
   }
   return {

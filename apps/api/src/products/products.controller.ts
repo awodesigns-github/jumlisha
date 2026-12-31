@@ -9,7 +9,7 @@ import * as check from '../common/validate.js';
 import { Address, type Auth, Session, inBusiness, needRight } from '../auth/session.js';
 import { audit } from '../people/me.js';
 import {
-  addBarcode, barcode, baseUnit, bool, changedProducts, list, loadProduct, loadProducts, readCursor, money, nullable, optional, touchProduct,
+  addBarcode, barcode, baseUnit, bool, changedProducts, list, loadProduct, loadProducts, readCursor, settleReady, money, nullable, optional, touchProduct,
   uniqueRefusal, whole,
 } from './products.js';
 
@@ -236,9 +236,9 @@ export class ProductsController {
         }
         for (const [position, variant] of variants.entries()) {
           await db.query(
-            `insert into variant (id, business_id, product_id, option_values, price, cost, position, created_by, device_id)
-             values ($1, current_business(), $2, $3, $4, $5, $6, $7, $8)`,
-            [variant.id, id, JSON.stringify(variant.optionValues), suggests ? 0 : variant.price, variant.cost, position, session.personId, session.deviceId],
+            `insert into variant (id, business_id, product_id, option_values, price, cost, position, needs_price, created_by, device_id)
+             values ($1, current_business(), $2, $3, $4, $5, $6, $7, $8, $9)`,
+            [variant.id, id, JSON.stringify(variant.optionValues), suggests ? 0 : variant.price, variant.cost, position, suggests, session.personId, session.deviceId],
           );
           if (suggests) {
             await db.query(
@@ -288,11 +288,16 @@ export class ProductsController {
     return this.database
       .inBusiness(business.id, async (db) => {
         const { rows } = await db.query<Record<string, unknown>>(
-          'select name, category_id, is_counted, low_at, tax_category from product where id = $1 for update',
+          'select name, category_id, is_counted, low_at, tax_category, created_by, status from product where id = $1 for update',
           [id],
         );
         const before = rows[0];
         if (!before) throw fail('not_found');
+        // A helper changes only a product they added that still waits for its price.
+        const helperOnly = can(business.roles, 'suggest_price') && !can(business.roles, 'change_price') && !can(business.roles, 'change_stock');
+        if (helperOnly && (before.created_by !== session.personId || before.status !== 'needs_price')) throw fail('not_allowed');
+        delete before.created_by;
+        delete before.status;
         if (change.category_id !== undefined) await this.needCategory(db, change.category_id);
         const extra: { before: Record<string, unknown>; after: Record<string, unknown> } = { before: {}, after: {} };
         if (variantList || unitList) {
@@ -306,6 +311,8 @@ export class ProductsController {
           before: { ...Object.fromEntries(fields.map(([column]) => [column, before[column]])), ...extra.before },
           after: { ...Object.fromEntries(fields), ...extra.after },
         });
+        // A waiting variant taken away may leave none that waits.
+        await settleReady(db, id);
         return loadProduct(db, id, business.roles);
       })
       .catch(uniqueRefusal);
@@ -435,8 +442,9 @@ export class ProductsController {
       );
       const old = rows[0];
       if (!old) throw fail('not_found');
-      // A product that waited for its price is ready once someone who may set prices gives one.
-      await db.query(`update product set status = 'ready', updated_at = now() where id = $1 and status = 'needs_price'`, [old.product_id]);
+      // This variant waits no more; the product is ready once none of its variants waits.
+      await db.query('update variant set needs_price = false where id = $1 and needs_price', [id]);
+      await settleReady(db, old.product_id);
       const product = await loadProduct(db, old.product_id, business.roles);
       return product.variants.find((variant) => variant.id === id)!;
     });

@@ -85,6 +85,7 @@ interface VariantFacts {
   tax_category: string | null;
   retired_at: Date | null;
   status: string;
+  needs_price: boolean;
 }
 
 interface UnitFacts {
@@ -363,7 +364,7 @@ export class SellingController {
   /** What each line sells, in this business. The price may differ when it changed while offline. */
   private async checkLines(db: pg.PoolClient, sale: SaleIn, flags: string[]) {
     const { rows: variants } = await db.query<VariantFacts>(
-      `select v.id, p.base_unit, p.is_counted, p.id as product_id, v.price, v.cost, p.tax_category, v.retired_at, p.status
+      `select v.id, p.base_unit, p.is_counted, p.id as product_id, v.price, v.cost, p.tax_category, v.retired_at, p.status, v.needs_price
        from variant v join product p on p.id = v.product_id where v.id = any($1)`,
       [sale.lines.map((line) => line.variantId)],
     );
@@ -377,7 +378,7 @@ export class SellingController {
       const variant = variants.find((one) => one.id === line.variantId);
       if (!variant) throw refuse('invalid', 'unknown_item');
       // Phase 4: a product waiting for the owner to accept its price is never sold.
-      if (variant.status === 'needs_price') throw refuse('invalid', 'needs_price');
+      if (variant.status === 'needs_price' || variant.needs_price) throw refuse('invalid', 'needs_price');
       const unit = line.unitId ? units.find((one) => one.id === line.unitId && one.variant_id === line.variantId) : undefined;
       if (line.unitId && !unit) throw refuse('invalid', 'unknown_item');
       // Something taken away is sold only by a sale made before it was.

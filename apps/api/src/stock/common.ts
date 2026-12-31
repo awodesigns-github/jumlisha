@@ -2,7 +2,7 @@ import type { Role } from '@jumlisha/shared';
 import { can } from '@jumlisha/shared';
 import type pg from 'pg';
 import { type Auth, inBusiness } from '../auth/session.js';
-import { fail } from '../common/errors.js';
+import { ApiException, fail } from '../common/errors.js';
 
 /** The largest amount an integer column holds. */
 export const MAX_WHOLE = 2_147_483_647;
@@ -53,4 +53,37 @@ export function clash(error: unknown): never {
   if (code === '23505') throw fail('invalid', 409);
   if (code === '23503' || code === '23514') throw fail('invalid');
   throw error;
+}
+
+/**
+ * The most stock one movement, count line or import row may hold, in base units: ten million
+ * pieces, or ten tonnes in grams. More is a typing mistake, not a shop.
+ */
+export const MAX_STOCK = 10_000_000;
+
+export function stockQuantity(value: unknown, min: number): number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < min || Math.abs(value) > MAX_STOCK) throw fail('invalid');
+  return value;
+}
+
+/** How far a device's clock may be ahead of the server's. */
+export const AHEAD_MS = 24 * 3600 * 1000;
+/** How old a stock record sent from the waiting list may be: the 14 days a device works offline, and one more. */
+export const BEHIND_MS = 15 * 24 * 3600 * 1000;
+/** Two devices' clocks may differ this much, so a line may be counted a little before its count was opened. */
+export const COUNT_SKEW_MS = 10 * 60 * 1000;
+
+/**
+ * A device time for stock: counts, shelf checks, corrections and deliveries. At most 24 hours ahead
+ * of the server and 15 days behind, so a line dated years ago cannot make a false difference.
+ */
+export function recentTime(value: unknown, notBefore?: Date): Date {
+  const time = typeof value === 'string' && value.length <= 40 ? new Date(value) : new Date(NaN);
+  if (Number.isNaN(time.getTime())) throw fail('invalid');
+  const now = Date.now();
+  const earliest = Math.max(now - BEHIND_MS, notBefore ? notBefore.getTime() - COUNT_SKEW_MS : -Infinity);
+  if (time.getTime() > now + AHEAD_MS || time.getTime() < earliest) {
+    throw new ApiException({ code: 'invalid', reason: 'device_time' }, 422);
+  }
+  return time;
 }
