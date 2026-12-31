@@ -79,7 +79,9 @@ describe('Devices', () => {
     expect(theirs).toMatchObject({ isThisDevice: false, tillNumber: 2 });
     expect(theirs.lastSaleAt).not.toBeNull();
     expect(devices.body.filter((one) => one.isThisDevice)).toHaveLength(1);
-    for (const person of [team.manager, team.stockKeeper, team.helper]) expectAnswer(await person.client.get('/devices'), 403, { code: 'not_allowed' });
+    // Managers see the list too, to make tills; only the owner removes a device.
+    expect((await team.manager.client.get<DeviceRow[]>('/devices')).status).toBe(200);
+    for (const person of [team.stockKeeper, team.helper]) expectAnswer(await person.client.get('/devices'), 403, { code: 'not_allowed' });
     expectAnswer(await cashierThere.get('/devices'), 403, { code: 'not_allowed' });
   });
 

@@ -47,7 +47,7 @@ const ADDRESSES: Record<string, { who: string[]; call: Call }> = {
   "a sale's detail": { who: ['manager', 'owner'], call: ['GET', () => `/sales/${saleId}`, () => undefined] },
   'read business details': { who: ['cashier', 'stock keeper', 'onboarding helper', 'manager', 'owner'], call: ['GET', () => '/business', () => undefined] },
   'change business details': { who: ['owner'], call: ['PUT', () => '/business', () => ({ name: 'Test Duka' })] },
-  devices: { who: ['owner'], call: ['GET', () => '/devices', () => undefined] },
+  devices: { who: ['owner', 'manager'], call: ['GET', () => '/devices', () => undefined] },
   'remove a device': { who: ['owner'], call: ['DELETE', () => `/devices/${randomUUID()}`, () => undefined] },
 };
 

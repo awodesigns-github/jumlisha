@@ -188,10 +188,10 @@ export class BusinessController {
     });
   }
 
-  /** A6: the devices that reach the business, and not removed. Owner only. */
+  /** A6: the devices that reach the business, and not removed. Owner and managers (they make tills); only the owner removes one. */
   @Get('devices')
   async devices(@Session() session: Auth): Promise<DeviceRow[]> {
-    const business = needRight(session, 'run_business');
+    const business = needRight(session, 'set_up_till');
     return this.database.inBusiness(business.id, async (db) => {
       const { rows } = await db.query<{ id: string; name: string | null; last_seen: Date; till_number: number | null; last_sale_at: Date | null }>(
         `select d.id, d.name, t.number as till_number, greatest(d.created_at, seen.last_seen) as last_seen,

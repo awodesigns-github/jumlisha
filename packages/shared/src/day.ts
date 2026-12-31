@@ -232,7 +232,7 @@ export interface BusinessDetails {
   slipFooter: string | null;
 }
 
-/** GET /api/devices → DeviceRow[]. DELETE /api/devices/:id → 204 (owner; audited). */
+/** GET /api/devices → DeviceRow[] (owner and managers). POST /api/devices/:id/till makes one a till (see sales.ts). DELETE /api/devices/:id → 204 (owner; audited). */
 export interface DeviceRow {
   id: string;
   name: string;

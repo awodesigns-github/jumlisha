@@ -20,6 +20,9 @@ export type DiscountReason = (typeof DISCOUNT_REASONS)[number];
 /**
  * GET /api/tills → Till[]. POST /api/tills/this-device → Till: makes this device a till, or returns
  * the till it already is. Needs internet once, before the first sale on a device. Manager or owner.
+ * POST /api/devices/:id/till → Till: the same for another device of the business, from the Devices
+ * list (manager or owner; body { name? }). GET /api/tills/this-device → { till: Till | null }: whether this
+ * device is a till, for anyone who may sell, so a cashier can start on a device set up from afar.
  */
 export interface Till {
   id: string;

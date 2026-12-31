@@ -32,13 +32,14 @@ function More({ me, current }: { me: Me; current: CurrentBusiness }) {
   const [leaving, setLeaving] = useState(false);
   const isOwner = can(current.roles, 'run_business');
   const mayInvite = can(current.roles, 'invite_cashier_or_stock_keeper');
+  const mayTill = can(current.roles, 'set_up_till');
   return (
     <AppScreen title={t.more.title} bar {...shellOf(me, current)}>
       <div className="flex w-full flex-col gap-16 lg:max-w-[560px]">
         <CardList>
           {mayInvite && <CardRow icon={<Users size={24} aria-hidden />} title={t.people.title} detail={t.more.peopleDetail} end={<RowArrow />} onClick={() => void navigate('/people')} />}
           {isOwner && <CardRow icon={<Store size={24} aria-hidden />} title={t.more.business} detail={t.more.businessDetail} end={<RowArrow />} onClick={() => void navigate('/more/business')} />}
-          {isOwner && <CardRow icon={<MonitorSmartphone size={24} aria-hidden />} title={t.more.devices} detail={t.more.devicesDetail} end={<RowArrow />} onClick={() => void navigate('/more/devices')} />}
+          {mayTill && <CardRow icon={<MonitorSmartphone size={24} aria-hidden />} title={t.more.devices} detail={t.more.devicesDetail} end={<RowArrow />} onClick={() => void navigate('/more/devices')} />}
           {isOwner && <CardRow icon={<Download size={24} aria-hidden />} title={t.more.download} detail={t.more.downloadDetail} end={<RowArrow />} onClick={() => void navigate('/more/download')} />}
           <CardRow icon={<SunMoon size={24} aria-hidden />} title={t.more.look} detail={t.more.lookDetail} end={<RowArrow />} onClick={() => void navigate('/more/look')} />
           <CardRow icon={<UserRound size={24} aria-hidden />} title={t.more.signIn} detail={t.more.signInDetail} end={<RowArrow />} onClick={() => void navigate('/settings')} />
@@ -150,14 +151,19 @@ function Business({ me, current }: { me: Me; current: CurrentBusiness }) {
 
 // ---- Tills and devices (9.7) ----
 
+/** Owner and managers: both make tills here. Only the owner removes a device. */
 export function DevicesScreen() {
-  return <OwnerOnly>{(me, current) => <Devices me={me} current={current} />}</OwnerOnly>;
+  return <SignedIn>{(me, current) => (can(current.roles, 'set_up_till') ? <Devices me={me} current={current} /> : <NotAllowed me={me} current={current} />)}</SignedIn>;
 }
 
 function Devices({ me, current }: { me: Me; current: CurrentBusiness }) {
   const { t, language } = useText();
   const [devices, setDevices] = useState<DeviceRow[] | null>(null);
   const [removing, setRemoving] = useState<DeviceRow | null>(null);
+  const [making, setMaking] = useState<DeviceRow | null>(null);
+  const [tillName, setTillName] = useState('');
+  const isOwner = can(current.roles, 'run_business');
+  const make = useAction();
   // Its till's shifts not closed yet: the owner confirms, then counts and closes them here.
   const [openShifts, setOpenShifts] = useState<string[] | null>(null);
   const [stranded, setStranded] = useState<{ name: string; shiftIds: string[] } | null>(null);
@@ -201,19 +207,70 @@ function Devices({ me, current }: { me: Me; current: CurrentBusiness }) {
                 title={[nameOf(device), device.name && device.tillNumber !== null ? fill(t.devices.tillName, { n: device.tillNumber }) : ''].filter(Boolean).join(', ')}
                 detail={`${fill(t.devices.seen, { time: shopDayTime(device.lastSeen, language) })}. ${device.lastSaleAt ? fill(t.devices.lastSale, { time: shopDayTime(device.lastSaleAt, language) }) : t.devices.noSale}.`}
                 end={
-                  device.isThisDevice ? (
-                    <Badge tone="paid">{t.devices.thisDevice}</Badge>
-                  ) : (
-                    <Button variant="quiet" className="px-8 text-problem-text" onClick={() => setRemoving(device)}>
-                      {t.devices.remove}
-                    </Button>
-                  )
+                  <div className="flex flex-wrap items-center justify-end gap-8">
+                    {device.tillNumber === null && (
+                      <Button
+                        variant="secondary"
+                        className="px-12"
+                        onClick={() => {
+                          setTillName('');
+                          make.setFailure(null);
+                          setMaking(device);
+                        }}
+                      >
+                        {t.devices.makeTill}
+                      </Button>
+                    )}
+                    {device.isThisDevice ? (
+                      <Badge tone="paid">{t.devices.thisDevice}</Badge>
+                    ) : (
+                      isOwner && (
+                        <Button variant="quiet" className="px-8 text-problem-text" onClick={() => setRemoving(device)}>
+                          {t.devices.remove}
+                        </Button>
+                      )
+                    )}
+                  </div>
                 }
               />
             ))}
           </CardList>
         )}
       </div>
+      <Sheet
+        open={making !== null}
+        onOpenChange={(next) => {
+          if (!next) setMaking(null);
+        }}
+        title={making ? fill(t.devices.makeTitle, { name: nameOf(making) }) : ''}
+        intro={t.devices.makeIntro}
+        actions={
+          <>
+            <Button
+              variant="primary"
+              wide
+              disabled={make.busy}
+              onClick={() =>
+                making &&
+                void make.run(async () => {
+                  const till = await api.makeTill(making.id, tillName.trim() || undefined);
+                  setMaking(null);
+                  say(fill(t.devices.made, { n: till.number }));
+                  load();
+                })
+              }
+            >
+              {t.devices.makeTill}
+            </Button>
+            <Button variant="secondary" wide onClick={() => setMaking(null)}>
+              {t.devices.keep}
+            </Button>
+          </>
+        }
+      >
+        {make.failure && <ErrorNotice failure={make.failure} />}
+        <TextField label={t.till.name} hint={t.till.nameHint} value={tillName} maxLength={60} onChange={(event) => setTillName(event.target.value)} />
+      </Sheet>
       <Sheet
         open={removing !== null}
         onOpenChange={(next) => {

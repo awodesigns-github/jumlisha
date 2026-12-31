@@ -73,3 +73,8 @@ Joseph decided that the fields drawn in Figma are built too:
 Still left out, because they go against a decision or a rule: the branch field (a shop with one branch never sees the word), inviting a helper by phone (email only in the MVP), "Count again" and an optional explanation on closing (a till is counted once and a difference needs an explanation), and the printer section (waits for the printer trial).
 - Where Figma and the Lead's own shapes differed, Figma was followed: the count reasons of 7.5 ("Used in the shop", "Not known") and the This month / This year choice on the download (9.8). "Selling most" and "Not moving" are also shown on Sales, as 9.3 draws them.
 - Figma 3.7 draws the discount reason as typed text; it is a choice of reasons, with a note for "Other", so the owner can count them. "Selling most" and "Not moving" are on Today, not yet on Sales.
+
+## Added after phase 5 (Joseph, 31 December 2026)
+
+- **Making a till from the Devices list:** the owner or a manager makes any device of the business a till from More → Devices, with an optional name (`POST /api/devices/:id/till`). Managers now see the Devices list; only the owner removes a device. A cashier on that device finds its till without a manager there (`GET /api/tills/this-device`), when Sell opens or with "Check again".
+- **Shelf check in a new shop:** every category is a shelf, also an empty one, so a helper can start scanning before the shop has products.

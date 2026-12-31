@@ -1,6 +1,6 @@
 import { can, formatShillings, type CurrentBusiness, type Me } from '@jumlisha/shared';
 import { ArrowLeft, Store } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { Button, IconButton } from '../ui/button';
 import { cn } from '../ui/cn';
@@ -11,7 +11,7 @@ import { AppScreen } from '../ui/screen';
 import { Keypad, pressKey, type KeypadKey } from '../ui/sell';
 import { Sum, SumRow } from '../ui/sum-row';
 import { fill, useText } from '../ui/text';
-import { openShift, openTill, SaleStoreError } from '../offline/sale-store';
+import { findTill, openShift, openTill, SaleStoreError } from '../offline/sale-store';
 import { shellOf } from './product-parts';
 
 /**
@@ -25,6 +25,22 @@ export function TillSetup({ me, current }: { me: Me; current: CurrentBusiness })
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<'offline' | 'not_allowed' | 'server' | null>(null);
   const may = can(current.roles, 'set_up_till');
+  const [checking, setChecking] = useState(false);
+  const [stillNot, setStillNot] = useState(false);
+
+  // The owner or a manager may have made this device a till from the Devices list.
+  useEffect(() => {
+    void findTill();
+  }, []);
+
+  const checkAgain = async () => {
+    if (checking) return;
+    setChecking(true);
+    setStillNot(false);
+    const till = await findTill();
+    setChecking(false);
+    if (!till) setStillNot(true);
+  };
 
   const make = async () => {
     if (busy) return;
@@ -44,9 +60,15 @@ export function TillSetup({ me, current }: { me: Me; current: CurrentBusiness })
     return (
       <AppScreen title={t.till.notYetTitle} back="/" {...shellOf(me, current)}>
         <Notice title={t.till.notYetTitle} detail={t.till.notYetDetail} icon={<Store size={24} aria-hidden />} />
-        <Button variant="secondary" className="self-start" onClick={() => void navigate('/')}>
-          {t.notAllowed.goHome}
-        </Button>
+        {stillNot && <p className="type-body text-muted-foreground">{t.till.stillNot}</p>}
+        <div className="flex flex-wrap gap-12">
+          <Button variant="primary" disabled={checking} onClick={() => void checkAgain()}>
+            {t.till.checkAgain}
+          </Button>
+          <Button variant="secondary" onClick={() => void navigate('/')}>
+            {t.notAllowed.goHome}
+          </Button>
+        </div>
       </AppScreen>
     );
   }
