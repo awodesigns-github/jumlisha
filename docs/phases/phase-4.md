@@ -36,3 +36,10 @@ The Stage 2 tests for these journeys in `tests.md` pass.
 - **A helper reads stock** only for the shelf (category) they name.
 - **The switch:** shelves = every category with a product is checked; prices = nothing waiting and no `needs_price` product; staff = every active member has signed in, registered, joined or reset a password at least once; stock = a count accepted after the last import.
 - **The download** writes barcodes as quoted text. Excel may still drop a leading 0 when it opens a CSV directly; importing it back into Jumlisha keeps it.
+
+## Found while building the screens
+
+- Figma 7.5 asks "Why?" for each difference before accepting a count; the contract shows the differences only after accepting, and has no reason. The contract was followed.
+- The phone bottom bar (Today, Sales, Stock, More) waits for phase 5, when Today and Sales exist.
+- Figma 11.13 invites a helper by phone or email; the MVP takes email only.
+- Added to the contract: `CurrentBusiness.endsAt` (so a helper's device stops at the end date, also offline) and `GET /api/imports/:id/waiting`.

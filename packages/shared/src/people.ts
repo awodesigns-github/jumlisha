@@ -145,6 +145,8 @@ export interface CurrentBusiness {
   roles: Role[];
   /** For the cashier role, 0 to 100. */
   discountLimitPercent: number;
+  /** For an onboarding helper: when access ends. The device also stops offline at this time. */
+  endsAt: string | null;
 }
 
 // ---- C1 Invitations ----

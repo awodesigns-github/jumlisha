@@ -144,6 +144,8 @@ export interface ImportBatch {
 
 /** POST /api/imports/:id/rows/:row → ImportResult. Fix one waiting row and bring it in. */
 
+/** GET /api/imports/:id/waiting → ImportResult['waiting']. The rows of an import that still wait. */
+
 /**
  * GET /api/products/export.csv → the product list as CSV. Barcodes are written as text so a leading
  * 0 is kept, and a cell that starts with = + - @ is made safe. Owner only (download data), audited.
