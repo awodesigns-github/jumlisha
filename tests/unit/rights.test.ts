@@ -20,6 +20,8 @@ const table: Record<Right, string> = {
   import_list: 'N N Y Y N',
   invite_cashier_or_stock_keeper: 'N N Y Y N',
   invite_anyone: 'N N N Y N',
+  // Phase 3, docs/phases/phase-3.md and sales.ts: making a device a till is for manager or owner.
+  set_up_till: 'N N Y Y N',
   run_business: 'N N N Y N',
 };
 

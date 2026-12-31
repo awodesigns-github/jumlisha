@@ -1,5 +1,5 @@
 import { ScanBarcode, Search } from 'lucide-react';
-import { useId, useState, type InputHTMLAttributes, type ReactNode } from 'react';
+import { useId, useState, type InputHTMLAttributes, type ReactNode, type Ref } from 'react';
 import { cn } from './cn';
 import { useText } from './text';
 
@@ -84,11 +84,12 @@ export function PasswordField({ label, hint, error, invalid, className, ...props
 }
 
 /** Figma "Search" (6:159): always ready for a scan. The barcode button shows only where scanning is offered. */
-export function SearchField({ label, onScan, scanLabel, className, ...props }: Omit<InputHTMLAttributes<HTMLInputElement>, 'type'> & { label: string; onScan?: () => void; scanLabel?: string }) {
+export function SearchField({ label, onScan, scanLabel, className, ref, ...props }: Omit<InputHTMLAttributes<HTMLInputElement>, 'type'> & { label: string; onScan?: () => void; scanLabel?: string; ref?: Ref<HTMLInputElement> }) {
   return (
     <div className={cn('flex h-control w-full items-center gap-12 border-b-2 border-input focus-within:border-b-3', className)}>
       <Search size={20} aria-hidden className="shrink-0 text-foreground" />
       <input
+        ref={ref}
         type="search"
         aria-label={label}
         placeholder={label}

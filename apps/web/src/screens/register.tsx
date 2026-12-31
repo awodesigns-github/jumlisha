@@ -7,7 +7,9 @@ import { TextField, readWhole } from '../ui/field';
 import { Notice } from '../ui/notice';
 import { AuthScreen } from '../ui/screen';
 import { fill, useText } from '../ui/text';
+import { rememberPassword } from '../offline/offline-sign-in';
 import { api, deviceId, type ApiFailure } from './api';
+import { keepProduct } from './products-data';
 import { CodeStep, ErrorNotice, PasswordStep, useAction } from './parts';
 import { useSession } from './session';
 
@@ -74,7 +76,7 @@ export function RegisterScreen() {
           setStep({ name: 'password', challengeId: step.challengeId, code });
         }}
         onResend={async () => {
-          const sent = await start();
+          const sent = await api.codeAgain({ challengeId: step.challengeId });
           setStep({ name: 'code', challengeId: sent.challengeId, sentTo: sent.sentTo });
         }}
         onBack={() => setStep({ name: 'details' })}
@@ -161,14 +163,14 @@ export function RegisterScreen() {
   );
 }
 
-/** A1: screen 2.1, then the product step 2.2, then 1.14 and 1.25. The practice sale (2.3) comes in phase 3. */
+/** A1: screen 2.1, then the product step 2.2, then the practice sale 2.3, then 1.14 and 1.25. */
 export function SetupScreen() {
   const { t } = useText();
   const { me, setMe } = useSession();
   const navigate = useNavigate();
   const [name, setName] = useState('');
   const [tried, setTried] = useState(false);
-  const [stage, setStage] = useState<'business' | 'product' | 'ready'>('business');
+  const [stage, setStage] = useState<'business' | 'product' | 'practice' | 'ready'>('business');
   const { busy, failure, run } = useAction();
 
   if (stage === 'ready' && me) {
@@ -186,7 +188,26 @@ export function SetupScreen() {
       </AuthScreen>
     );
   }
-  if (stage === 'product' && me) return <FirstProduct onDone={() => setStage('ready')} />;
+  if (stage === 'practice' && me) {
+    // Screen 2.3. A practice sale is kept apart and never touches stock, money or reports.
+    return (
+      <AuthScreen
+        title={fill(t.setup.practiceTitle, { business: me.current?.name ?? '' })}
+        intro={t.setup.practiceIntro}
+        actions={
+          <>
+            <Button variant="primary" wide onClick={() => void navigate('/sell?practice=1')}>
+              {t.setup.practiceStart}
+            </Button>
+            <Button variant="secondary" wide onClick={() => setStage('ready')}>
+              {t.setup.practiceSkip}
+            </Button>
+          </>
+        }
+      />
+    );
+  }
+  if (stage === 'product' && me) return <FirstProduct onDone={(added) => setStage(added ? 'practice' : 'ready')} />;
   if (!draft) return <Navigate to={me ? '/' : '/register'} replace />;
   const kept = draft;
 
@@ -204,6 +225,7 @@ export function SetupScreen() {
         deviceId: deviceId(),
       });
       draft = null;
+      void rememberPassword(created, kept.password);
       setMe(created);
       setStage('product');
     });
@@ -233,7 +255,7 @@ export function SetupScreen() {
 }
 
 /** Screen 2.2: one thing the shop sells, name and price. It can be left for later. */
-function FirstProduct({ onDone }: { onDone: () => void }) {
+function FirstProduct({ onDone }: { onDone: (added: boolean) => void }) {
   const { t } = useText();
   const [name, setName] = useState('');
   const [price, setPrice] = useState('');
@@ -246,8 +268,9 @@ function FirstProduct({ onDone }: { onDone: () => void }) {
     setTried(true);
     if (!name.trim() || value === null || busy) return;
     void run(async () => {
-      await api.addProduct({ id, name: name.trim(), price: value });
-      onDone();
+      // Into the device copy at once, so the practice sale finds it.
+      keepProduct(await api.addProduct({ id, name: name.trim(), price: value }));
+      onDone(true);
     });
   };
 
@@ -261,7 +284,7 @@ function FirstProduct({ onDone }: { onDone: () => void }) {
           <Button type="submit" variant="primary" wide disabled={busy}>
             {t.common.next}
           </Button>
-          <Button variant="quiet" wide disabled={busy} onClick={onDone}>
+          <Button variant="quiet" wide disabled={busy} onClick={() => onDone(false)}>
             {t.setup.productSkip}
           </Button>
         </>

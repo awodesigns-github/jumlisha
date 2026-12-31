@@ -1,5 +1,5 @@
 import { can, formatShillings, readBarcode, type Category, type CurrentBusiness, type Me, type Product, type Variant } from '@jumlisha/shared';
-import { LayoutGrid, Package, ScanBarcode } from 'lucide-react';
+import { Box, LayoutGrid, Package, ScanBarcode, Shirt } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
 import { Virtuoso } from 'react-virtuoso';
@@ -19,6 +19,7 @@ import { CameraView, problemText } from './barcode';
 import { CategoryPicker } from './categories';
 import { SignedIn } from './home';
 import { ErrorNotice, useAction } from './parts';
+import { OptionsEditor, UnitsEditor, optionKey } from './product-edit';
 import { mayArrangeCategories, optionText, panelFrame, perText, phoneFrame, priceText, shellOf, spacedCode } from './product-parts';
 import { findBarcode, hasBarcode, keepProduct, searchProducts, useCategories, useProducts } from './products-data';
 import { closeCamera, type ScanProblemKind } from './scan';
@@ -235,6 +236,7 @@ function OneProduct({ me, current }: { me: Me; current: CurrentBusiness }) {
   const [product, setProduct] = useState<Product | null>(null);
   const [pricing, setPricing] = useState<Variant | null>(null);
   const [picking, setPicking] = useState(false);
+  const [editing, setEditing] = useState<'options' | 'units' | null>(null);
   const load = useAction();
   const mayChange = can(current.roles, 'add_products');
   const mayPrice = can(current.roles, 'change_price');
@@ -267,6 +269,12 @@ function OneProduct({ me, current }: { me: Me; current: CurrentBusiness }) {
   if (picking && !wide) {
     return <Picker product={product} frame={phoneFrame(shell)} roles={current.roles} onDone={(next) => { if (next) keep(next); setPicking(false); }} />;
   }
+  const doneEditing = (next?: Product) => {
+    if (next) keep(next);
+    setEditing(null);
+  };
+  const Editor = editing === 'options' ? OptionsEditor : editing === 'units' ? UnitsEditor : null;
+  if (Editor && mayChange && !wide) return <Editor key={editing} frame={phoneFrame(shell)} product={product} roles={current.roles} onDone={doneEditing} />;
 
   const several = product.variants.length > 1;
   const single = product.variants[0];
@@ -284,7 +292,13 @@ function OneProduct({ me, current }: { me: Me; current: CurrentBusiness }) {
           </Button>
         ) : undefined
       }
-      panel={picking ? <Picker product={product} frame={panelFrame} roles={current.roles} onDone={(next) => { if (next) keep(next); setPicking(false); }} /> : undefined}
+      panel={
+        picking ? (
+          <Picker product={product} frame={panelFrame} roles={current.roles} onDone={(next) => { if (next) keep(next); setPicking(false); }} />
+        ) : Editor && mayChange ? (
+          <Editor key={editing} frame={panelFrame} product={product} roles={current.roles} onDone={doneEditing} />
+        ) : undefined
+      }
       {...shell}
     >
       <p className="type-body text-muted-foreground">
@@ -356,7 +370,22 @@ function OneProduct({ me, current }: { me: Me; current: CurrentBusiness }) {
           {t.product.addBarcode}
         </Button>
       )}
-      {mayChange && <Details key={product.updatedAt} product={product} categoryName={category?.name ?? ''} onPick={() => setPicking(true)} onSaved={keep} />}
+      {mayChange && (
+        <Details
+          key={product.updatedAt}
+          product={product}
+          categoryName={category?.name ?? ''}
+          onPick={() => {
+            setEditing(null);
+            setPicking(true);
+          }}
+          onEdit={(what) => {
+            setPicking(false);
+            setEditing(what);
+          }}
+          onSaved={keep}
+        />
+      )}
       {pricing && <PriceSheet product={product} variant={pricing} mayCost={mayCost} onClose={() => setPricing(null)} onSaved={() => void api.product(product.id).then(keep)} />}
     </AppScreen>
   );
@@ -409,7 +438,7 @@ function RemoveBarcode({ product, code, onRemoved }: { product: Product; code: s
 }
 
 /** Name, category, low level and counting. The price has its own address and its own right. */
-function Details({ product, categoryName, onPick, onSaved }: { product: Product; categoryName: string; onPick: () => void; onSaved: (next: Product) => void }) {
+function Details({ product, categoryName, onPick, onEdit, onSaved }: { product: Product; categoryName: string; onPick: () => void; onEdit: (what: 'options' | 'units') => void; onSaved: (next: Product) => void }) {
   const { t } = useText();
   const [name, setName] = useState(product.name);
   const [lowAt, setLowAt] = useState(product.lowAt === null ? '' : String(product.lowAt));
@@ -419,6 +448,7 @@ function Details({ product, categoryName, onPick, onSaved }: { product: Product;
   const low = lowAt.trim() ? readWhole(lowAt) : null;
   const lowWrong = lowAt.trim() !== '' && low === null;
   const changed = name.trim() !== product.name || low !== product.lowAt || counted !== product.isCounted;
+  const units = product.variants.flatMap((variant) => variant.units);
   const save = () => {
     setTried(true);
     if (!name.trim() || lowWrong || busy) return;
@@ -445,6 +475,22 @@ function Details({ product, categoryName, onPick, onSaved }: { product: Product;
       </div>
       <CardList>
         <CardRow icon={<LayoutGrid size={24} aria-hidden />} title={t.newProduct.category} detail={categoryName} end={<RowAction>{t.common.change}</RowAction>} onClick={onPick} />
+        <CardRow
+          icon={<Shirt size={24} aria-hidden />}
+          title={t.newProduct.options}
+          detail={optionKey(product) ? product.variants.map(optionText).join(', ') : t.newProduct.optionsNone}
+          end={<RowAction>{optionKey(product) ? t.common.edit : t.common.add}</RowAction>}
+          onClick={() => onEdit('options')}
+        />
+        {product.baseUnit === 'piece' && (
+          <CardRow
+            icon={<Box size={24} aria-hidden />}
+            title={t.newProduct.units}
+            detail={units.length ? units.map((unit) => fill(t.units.summaryCarton, { name: unit.name, contains: unit.contains })).join(', ') : t.newProduct.unitsNone}
+            end={<RowAction>{units.length ? t.common.edit : t.common.add}</RowAction>}
+            onClick={() => onEdit('units')}
+          />
+        )}
         <li>
           <SwitchRow label={t.newProduct.counted} detail={t.newProduct.countedDetail} checked={counted} onChange={setCounted} />
         </li>

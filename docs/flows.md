@@ -1,8 +1,8 @@
 # The 17 journeys
 
-Codes match the sections of the prototype. Numbers such as 4.3 are screens in the designs. PRD codes are product requirements. Addresses are suggestions.
+Codes and links go by email in the MVP (Joseph, 30 December 2026); SMS comes later. Codes match the sections of the prototype. Numbers such as 4.3 are screens in the designs. PRD codes are product requirements. Addresses are suggestions.
 
-This list is final since 30 December 2026.
+This list is final since 30 December 2026. On 31 December 2026 Joseph added C3, and asked for its screens to be drawn in the designs.
 
 | Code | Journey | Address | Who | Hi-fi screens | PRD | Stage |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -10,6 +10,7 @@ This list is final since 30 December 2026.
 | C1 | Accept an invitation | `/invite/:token` | Invited person | 1.15 to 1.19 | C1, C2 | 1 |
 | C2 | Sign in and unlock | `/sign-in`, `/locked` | Everyone | 1.1 to 1.8, 1.20, 1.21, 1.26 | C1, F8 | 1 |
 | A4 | People and roles | `/people`, `/roles` | Owner; manager in part | 8.1 to 8.10 | C2 to C4 | 1 |
+| C3 | Forgotten password, a new code, declining an invitation, signing out everywhere | `/forgot`, `/invite/:token` | Everyone | To be drawn in "MVP hi-fi" | C1 | 1 |
 | E1 | Add a product | `/products/new` | Stock keeper, manager, owner | 7.2, 7.17 to 7.23, 7.30, 7.35 to 7.37 | I1 to I4, I7, I8 | 1 |
 | E2 | Add a barcode | `/products/:id/barcode` | Same as E1, and helper | 7.8 to 7.16, 7.31 to 7.34 | I5 | 1 |
 | E3 | Categories | `/categories` | Stock keeper, manager, owner | 7.24 to 7.29, 7.38, 7.39 | I9, I10 | 1 |
@@ -28,11 +29,13 @@ Stage 3 is the first live shop. Nothing new is built for it except fixes.
 
 ## How each journey runs
 
-**A1.** Name, phone, optional email → 6 digit SMS code → password → business name and kind → one product → practice sale. Practice sales carry `is_practice = true` and never touch stock, money or reports.
+**A1.** Name, email, optional phone → 6 digit code by email → password → business name (supermarkets only, so the kind is not asked) → one product → practice sale. Practice sales carry `is_practice = true` and never touch stock, money or reports.
 
-**C1.** The link opens the invitation. No account: SMS code, password, in. Has an account: sign in, accept. Manager or owner role: the person waits until an owner confirms with their password. More than one business: choose one after signing in.
+**C1.** The link opens the invitation. No account: a code by email, password, in. Has an account: sign in, accept. Manager or owner role: the person waits until an owner confirms with their password. More than one business: choose one after signing in.
 
-**C2.** Phone or email, and password. A new device asks for an SMS code. After 5 idle minutes the till locks and keeps the open sale. "Not you?" signs in another person; the open sale is parked first.
+**C2.** Phone or email, and password. A new device asks for a code, sent by email. After 5 idle minutes the till locks and keeps the open sale. "Not you?" signs in another person; the open sale is parked first.
+
+**C3.** Forgot password: email or phone → a code by email → new password → in, and every other device is signed out. The answer never says whether the account exists. A new code can be asked for after 60 seconds. An invitation can be declined without an account. "Sign out everywhere" is in the person's own settings.
 
 **A4.** Attaching works at once, with Undo for 6 seconds. Detaching asks first and names what is lost. Making new roles is not in the MVP; the discount limit on a ready-made role can be changed.
 

@@ -14,6 +14,7 @@ import { ProductsController } from './products/products.controller.js';
 import { OutboxController } from './messages/outbox.controller.js';
 import { MessageSender } from './messages/messages.js';
 import { TrialSalesController } from './trial/trial-sales.controller.js';
+import { SellingController } from './selling/selling.controller.js';
 
 
 // The trial address has no sign-in. It exists only in tests, and never on a public server.
@@ -22,7 +23,7 @@ const trial = process.env.OFFLINE_TRIAL === '1' ? [TrialSalesController] : [];
 const outbox = settings.outbox ? [OutboxController] : [];
 
 @Module({
-  controllers: [HealthController, AuthController, InvitationsController, PeopleController, CategoriesController, ProductsController, ...trial, ...outbox],
+  controllers: [HealthController, AuthController, InvitationsController, PeopleController, CategoriesController, ProductsController, SellingController, ...trial, ...outbox],
   providers: [
     Database,
     AuthService,

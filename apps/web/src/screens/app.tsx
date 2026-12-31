@@ -3,15 +3,19 @@ import { TextProvider } from '../ui/text';
 import { Toaster } from '../ui/toast';
 import { BarcodeScreen } from './barcode';
 import { CategoriesScreen } from './categories';
+import { ForgotScreen } from './forgot';
 import { HomeScreen } from './home';
 import { InviteScreen } from './invite';
 import { LockedScreen } from './locked';
 import { PeopleScreen } from './people';
+import { PayScreen } from './pay';
 import { NewProductScreen } from './product-new';
 import { ProductScreen, ProductsScreen } from './products';
 import { RegisterScreen, SetupScreen } from './register';
 import { RolesScreen } from './roles';
+import { SellScreen } from './sell';
 import { SessionProvider } from './session';
+import { SettingsScreen } from './settings';
 import { SignInScreen } from './sign-in';
 
 function Root() {
@@ -34,6 +38,8 @@ const router = createBrowserRouter(
         { path: '/setup', element: <SetupScreen /> },
         { path: '/sign-in', element: <SignInScreen /> },
         { path: '/locked', element: <LockedScreen /> },
+        { path: '/forgot', element: <ForgotScreen /> },
+        { path: '/settings', element: <SettingsScreen /> },
         { path: '/invite/:token', element: <InviteScreen /> },
         { path: '/people', element: <PeopleScreen /> },
         { path: '/roles', element: <RolesScreen /> },
@@ -42,6 +48,8 @@ const router = createBrowserRouter(
         { path: '/products/:id', element: <ProductScreen /> },
         { path: '/products/:id/barcode', element: <BarcodeScreen /> },
         { path: '/categories', element: <CategoriesScreen /> },
+        { path: '/sell', element: <SellScreen /> },
+        { path: '/pay', element: <PayScreen /> },
         { path: '*', element: <HomeScreen /> },
       ],
     },

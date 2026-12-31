@@ -1,5 +1,5 @@
 /**
- * A small typed client for the phase 1 addresses in packages/shared/src/people.ts.
+ * A small typed client for the addresses in packages/shared/src/people.ts and products.ts.
  * The session is an httpOnly cookie on the same site, so nothing about it is kept here.
  */
 import type {
@@ -10,6 +10,7 @@ import type {
   CategoryChange,
   CategoryNew,
   ChooseBusiness,
+  CodeAgain,
   CodeCheck,
   CodeSent,
   ConfirmMember,
@@ -21,6 +22,9 @@ import type {
   InvitationView,
   Me,
   Member,
+  PasswordForgot,
+  PasswordReset,
+  PasswordResetStarted,
   PriceChange,
   Product,
   ProductChange,
@@ -104,6 +108,12 @@ export const api = {
   invitationRegisterFinish: (value: string, body: InvitationRegisterFinish) => call<Me>('POST', `/invitations/${token(value)}/register/finish`, body),
   acceptInvitation: (value: string) => call<Me>('POST', `/invitations/${token(value)}/accept`),
   invite: (body: InvitationNew) => call<InvitationSent>('POST', '/invitations', body),
+  // C3
+  passwordForgot: (body: PasswordForgot) => call<PasswordResetStarted>('POST', '/password/forgot', body),
+  passwordReset: (body: PasswordReset) => call<Me>('POST', '/password/reset', body),
+  codeAgain: (body: CodeAgain) => call<CodeSent>('POST', '/codes/again', body),
+  declineInvitation: (value: string) => call<void>('POST', `/invitations/${token(value)}/decline`),
+  endOtherSessions: () => call<void>('POST', '/sessions/end-others'),
   // A4
   people: () => call<Member[]>('GET', '/people'),
   changeRoles: (id: string, roles: Role[]) => call<Member>('PUT', `/people/${token(id)}/roles`, { roles } satisfies RolesChange),

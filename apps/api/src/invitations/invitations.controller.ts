@@ -206,6 +206,31 @@ export class InvitationsController {
     });
   }
 
+  /** Needs no account. The link stops working. Declining twice answers the same. */
+  @Public()
+  @Post(':token/decline')
+  @HttpCode(204)
+  async decline(@Param('token') token: string, @Address() address: string | null): Promise<void> {
+    const hash = tokenHash(token);
+    await this.database.outside(async (db) => {
+      const { rows } = await db.query<{ result: string; invitation_id: string; business_id: string }>(
+        'select * from invitation_decline($1)',
+        [hash],
+      );
+      const row = rows[0]!;
+      if (row.result === 'declined') return;
+      if (row.result === 'used') throw fail('invitation_used');
+      if (row.result === 'expired') throw fail('invitation_expired');
+      if (row.result !== 'ok') throw fail('invalid', 404);
+      // The business was read from the invitation by its token. Nobody is signed in.
+      await enterBusiness(db, row.business_id);
+      await db.query(
+        `insert into audit_event (id, business_id, action, target_id, address) values ($1, current_business(), 'invitation_declined', $2, $3)`,
+        [crypto.randomUUID(), row.invitation_id, address],
+      );
+    });
+  }
+
   private async find(hash: Buffer): Promise<Found> {
     const { rows } = await this.database.outside((db) => db.query<Found>('select * from invitation_find($1)', [hash]));
     const found = rows[0];

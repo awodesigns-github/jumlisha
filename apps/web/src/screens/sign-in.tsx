@@ -1,11 +1,12 @@
 import { Lock } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Navigate, useNavigate, useSearchParams } from 'react-router';
-import { Button } from '../ui/button';
+import { Button, TextButton } from '../ui/button';
 import { PasswordField, TextField } from '../ui/field';
 import { Notice } from '../ui/notice';
 import { AuthScreen } from '../ui/screen';
 import { clock, fill, useText } from '../ui/text';
+import { rememberPassword } from '../offline/offline-sign-in';
 import { api, deviceId } from './api';
 import { CodeStep, ErrorNotice, useAction } from './parts';
 import { useSession } from './session';
@@ -15,7 +16,7 @@ export function safeNext(next: string | null): string {
   return next && next.startsWith('/') && !next.startsWith('//') ? next : '/';
 }
 
-/** C2: screens 1.1 to 1.4, 1.20 and 1.26. One form for everyone; no list of names. */
+/** C2: screens 1.1 to 1.4, 1.20 and 1.26. One form for everyone; no list of names. Forgot password? opens C3. */
 export function SignInScreen() {
   const { t } = useText();
   const { me, setMe } = useSession();
@@ -39,6 +40,7 @@ export function SignInScreen() {
     void run(async () => {
       const result = await api.signIn({ login: login.trim(), password, deviceId: deviceId() });
       if (result.status === 'signed_in') {
+        void rememberPassword(result.me, password);
         setMe(result.me);
         setDone(true);
       } else {
@@ -54,12 +56,13 @@ export function SignInScreen() {
         intro={fill(t.code.newDevice, { to: challenge.sentTo })}
         onCheck={async (code) => {
           const signedIn = await api.signInCode({ challengeId: challenge.challengeId, code });
+          void rememberPassword(signedIn, password);
           setMe(signedIn);
           setDone(true);
         }}
         onResend={async () => {
-          const result = await api.signIn({ login: login.trim(), password, deviceId: deviceId() });
-          if (result.status === 'needs_code') setChallenge({ challengeId: result.challengeId, sentTo: result.sentTo });
+          const sent = await api.codeAgain({ challengeId: challenge.challengeId });
+          setChallenge({ challengeId: sent.challengeId, sentTo: sent.sentTo });
         }}
         onBack={() => {
           setChallenge(null);
@@ -126,6 +129,7 @@ export function SignInScreen() {
         onChange={(event) => setPassword(event.target.value)}
         invalid={failure?.code === 'wrong_sign_in'}
       />
+      <TextButton onClick={() => void navigate('/forgot')}>{t.signIn.forgot}</TextButton>
     </AuthScreen>
   );
 }

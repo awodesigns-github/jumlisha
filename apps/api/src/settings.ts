@@ -1,3 +1,5 @@
+import { createHash, randomBytes } from 'node:crypto';
+
 /**
  * Settings read once at start. Anything unsafe needs NODE_ENV to say development or test out
  * loud: a deploy that sets nothing gets the safe choice, and a wrong combination refuses to start.
@@ -23,13 +25,45 @@ function appUrl(): string {
   return url.origin;
 }
 
-/** The email server. Production may run without one, and then refuses to send. */
-function mail(): { smtpUrl: string; from: string } | null {
+/**
+ * The email server. Production may run without one, and then refuses to send. `local` is a mail
+ * server on this computer, such as the mock one in compose.yaml: nothing sent to it leaves.
+ */
+function mail(): { smtpUrl: string; from: string; local: boolean } | null {
   const smtpUrl = process.env.SMTP_URL;
   if (!smtpUrl) return null;
   const from = process.env.MAIL_FROM;
   if (!from) throw new Error('Set MAIL_FROM, the sender of emails, together with SMTP_URL.');
-  return { smtpUrl, from };
+  const host = new URL(smtpUrl).hostname;
+  return { smtpUrl, from, local: ['127.0.0.1', 'localhost', '[::1]'].includes(host) };
+}
+
+/**
+ * Signs the one-time approval tokens. Production refuses to start without one. Development and
+ * tests make one at start, so their tokens stop working when the server restarts.
+ */
+function approvalSecret(): Buffer {
+  const value = process.env.APPROVAL_SECRET;
+  if (!value) {
+    if (!isDevelopment) throw new Error('Set APPROVAL_SECRET, at least 32 random characters, to sign manager approvals.');
+    return randomBytes(32);
+  }
+  if (value.length < 32) throw new Error('APPROVAL_SECRET must be at least 32 characters.');
+  return Buffer.from(value, 'utf8');
+}
+
+/**
+ * Encrypts the approvers' device keys in the database. Production refuses to start without one.
+ * Development and tests make one at start, so keys given out before a restart stop working.
+ */
+function deviceKeySecret(): Buffer {
+  const value = process.env.DEVICE_KEY_SECRET;
+  if (!value) {
+    if (!isDevelopment) throw new Error('Set DEVICE_KEY_SECRET, at least 32 random characters, to keep device keys encrypted.');
+    return randomBytes(32);
+  }
+  if (value.length < 32) throw new Error('DEVICE_KEY_SECRET must be at least 32 characters.');
+  return createHash('sha256').update(value, 'utf8').digest();
 }
 
 export const settings = {
@@ -46,5 +80,7 @@ export const settings = {
    * the outbox, so a test never writes to a real person.
    */
   testEmail: isDevelopment ? (process.env.TEST_EMAIL?.trim().toLowerCase() || null) : null,
+  approvalSecret: approvalSecret(),
+  deviceKeySecret: deviceKeySecret(),
   isDevelopment,
 } as const;

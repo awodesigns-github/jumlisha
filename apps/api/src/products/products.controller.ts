@@ -1,6 +1,6 @@
 import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Post, Put, Query } from '@nestjs/common';
 import {
-  type BarcodeFound, type BaseUnit, type Product, type ProductPage, type Variant, can, readBarcode,
+  type BarcodeFound, type BaseUnit, type Product, type ProductPage, type Role, type Variant, can, readBarcode,
 } from '@jumlisha/shared';
 import type pg from 'pg';
 import { Database } from '../database.js';
@@ -60,6 +60,55 @@ function optionValues(value: unknown): Record<string, string> {
 const sameOptions = (a: Record<string, string>, b: Record<string, string>): boolean =>
   JSON.stringify(Object.entries(a).sort()) === JSON.stringify(Object.entries(b).sort());
 
+interface ListedVariant {
+  id: string;
+  optionValues: Record<string, string>;
+  price?: number;
+  cost?: number | null;
+}
+
+interface ListedUnit {
+  id: string;
+  name: string;
+  contains: number;
+  price: number;
+  variantId?: string;
+}
+
+/** The whole list of variants after a change. At least one remains. */
+function readVariantList(value: unknown): ListedVariant[] {
+  const raw = list(value, 100);
+  if (raw.length === 0) throw fail('invalid');
+  const out = raw.map((item): ListedVariant => {
+    const one = check.object(item);
+    const options = check.object(one.optionValues);
+    return {
+      id: check.uuid(one.id),
+      optionValues: Object.keys(options).length === 0 ? {} : optionValues(options),
+      price: optional(one.price, money),
+      cost: optional(one.cost, nullable(money)),
+    };
+  });
+  if (new Set(out.map((one) => one.id)).size !== out.length) throw fail('invalid');
+  if (out.some((one, i) => out.findIndex((other) => sameOptions(one.optionValues, other.optionValues)) !== i)) throw fail('invalid');
+  return out;
+}
+
+function readUnitList(value: unknown): ListedUnit[] {
+  const out = list(value, 20).map((item): ListedUnit => {
+    const one = check.object(item);
+    return {
+      id: check.uuid(one.id),
+      name: check.text(one.name, 60),
+      contains: whole(one.contains, 1),
+      price: money(one.price),
+      variantId: optional(one.variantId, check.uuid),
+    };
+  });
+  if (new Set(out.map((one) => one.id)).size !== out.length) throw fail('invalid');
+  return out;
+}
+
 @Controller()
 export class ProductsController {
   constructor(@Inject(Database) private readonly database: Database) {}
@@ -70,7 +119,6 @@ export class ProductsController {
   @Get('products')
   async page(@Query('since') since: unknown, @Session() session: Auth): Promise<ProductPage> {
     const business = inBusiness(session);
-    const seeCost = can(business.roles, 'see_cost');
     const start = since === undefined || since === '' ? START_CURSOR : since;
     if (typeof start !== 'string') throw fail('invalid');
     const match = CURSOR.exec(start);
@@ -93,7 +141,7 @@ export class ProductsController {
       else if (last) {
         cursor = BigInt(last.at) < BigInt(last.settled) ? `${last.at}_${last.id}` : `${last.settled}_${START_CURSOR.slice(2)}`;
       }
-      const products = await loadProducts(db, page.map((row) => row.id), seeCost);
+      const products = await loadProducts(db, page.map((row) => row.id), business.roles);
       // Removing products is not in phase 2, so nothing is ever removed.
       return { businessId: business.id, products, removed: [], cursor, more };
     });
@@ -103,7 +151,7 @@ export class ProductsController {
   async one(@Param('id') param: string, @Session() session: Auth): Promise<Product> {
     const business = inBusiness(session);
     const id = check.uuid(param);
-    return this.database.inBusiness(business.id, (db) => loadProduct(db, id, can(business.roles, 'see_cost')));
+    return this.database.inBusiness(business.id, (db) => loadProduct(db, id, business.roles));
   }
 
   /** For a code the device does not know yet. */
@@ -113,7 +161,9 @@ export class ProductsController {
     const code = barcode(param);
     const { rows } = await this.database.inBusiness(business.id, (db) =>
       db.query<{ product_id: string; variant_id: string; unit_id: string | null }>(
-        `select v.product_id, b.variant_id, b.unit_id from barcode b join variant v on v.id = b.variant_id where b.code = $1`,
+        `select v.product_id, b.variant_id, b.unit_id from barcode b join variant v on v.id = b.variant_id
+         left join unit u on u.id = b.unit_id
+         where b.code = $1 and v.retired_at is null and u.retired_at is null`,
         [code],
       ),
     );
@@ -208,7 +258,7 @@ export class ProductsController {
         if (!added.rowCount) {
           const mine = await db.query('select from product where id = $1 and created_by = $2', [id, session.personId]);
           if (!mine.rowCount) throw fail('invalid', 409);
-          return loadProduct(db, id, seeCost);
+          return loadProduct(db, id, business.roles);
         }
         for (const [position, variant] of variants.entries()) {
           await db.query(
@@ -226,15 +276,21 @@ export class ProductsController {
         }
         for (const variant of variants) if (variant.barcode) await addBarcode(db, session, variant.barcode, variant.id, null, address);
         for (const one of units) if (one.barcode) await addBarcode(db, session, one.barcode, one.variantId, one.id, address);
-        return loadProduct(db, id, seeCost);
+        return loadProduct(db, id, business.roles);
       })
       .catch(uniqueRefusal);
   }
 
-  /** Everything but price. The latest change by server time wins; each one is in the audit trail. */
+  /**
+   * Everything but a variant's price. The latest change by server time wins; each one is in the
+   * audit trail. `variants` and `units`, when sent, are the whole lists after the change: a known
+   * id is kept, a new id is added, and a missing id stops being sold but stays, because sales
+   * point at it. A unit's new price or size needs the right to change prices.
+   */
   @Put('products/:id')
   async change(@Param('id') param: string, @Body() body: unknown, @Session() session: Auth, @Address() address: string | null): Promise<Product> {
     const business = needRight(session, 'add_products');
+    const seeCost = can(business.roles, 'see_cost');
     const id = check.uuid(param);
     const input = check.object(body);
     const change = {
@@ -245,7 +301,9 @@ export class ProductsController {
       tax_category: optional(input.taxCategory, nullable((value) => check.text(value, TAX_MAX))),
     };
     const fields = Object.entries(change).filter(([, value]) => value !== undefined);
-    if (fields.length === 0) throw fail('invalid');
+    const variantList = optional(input.variants, (value) => readVariantList(value));
+    const unitList = optional(input.units, (value) => readUnitList(value));
+    if (fields.length === 0 && !variantList && !unitList) throw fail('invalid');
     return this.database
       .inBusiness(business.id, async (db) => {
         const { rows } = await db.query<Record<string, unknown>>(
@@ -255,16 +313,125 @@ export class ProductsController {
         const before = rows[0];
         if (!before) throw fail('not_found');
         if (change.category_id !== undefined) await this.needCategory(db, change.category_id);
+        const extra: { before: Record<string, unknown>; after: Record<string, unknown> } = { before: {}, after: {} };
+        if (variantList || unitList) {
+          await this.changeVariantsAndUnits(db, session, business.roles, id, variantList, unitList, seeCost, extra);
+        }
         // Column names come from the fixed list above, never from the request.
-        const sets = fields.map(([column], i) => `${column} = $${i + 2}`).join(', ');
-        await db.query(`update product set ${sets}, updated_at = now() where id = $1`, [id, ...fields.map(([, value]) => value)]);
+        const sets = [...fields.map(([column], i) => `${column} = $${i + 2}`), 'updated_at = now()'].join(', ');
+        await db.query(`update product set ${sets} where id = $1`, [id, ...fields.map(([, value]) => value)]);
         await audit(db, {
           action: 'product_changed', personId: session.personId, deviceId: session.deviceId, address, targetId: id,
-          before: Object.fromEntries(fields.map(([column]) => [column, before[column]])), after: Object.fromEntries(fields),
+          before: { ...Object.fromEntries(fields.map(([column]) => [column, before[column]])), ...extra.before },
+          after: { ...Object.fromEntries(fields), ...extra.after },
         });
-        return loadProduct(db, id, can(business.roles, 'see_cost'));
+        return loadProduct(db, id, business.roles);
       })
       .catch(uniqueRefusal);
+  }
+
+  private async changeVariantsAndUnits(
+    db: pg.PoolClient,
+    session: Auth,
+    roles: readonly Role[],
+    productId: string,
+    variantList: ListedVariant[] | undefined,
+    unitList: ListedUnit[] | undefined,
+    seeCost: boolean,
+    extra: { before: Record<string, unknown>; after: Record<string, unknown> },
+  ): Promise<void> {
+    const { rows: variants } = await db.query<{ id: string; option_values: Record<string, string>; retired: boolean }>(
+      'select id, option_values, retired_at is not null as retired from variant where product_id = $1 order by position, created_at, id for update',
+      [productId],
+    );
+    let live = variants.filter((one) => !one.retired).map((one) => ({ id: one.id, optionValues: one.option_values }));
+
+    if (variantList) {
+      const hasOptions = Object.keys(variantList[0]!.optionValues).length > 0;
+      // Without options there is exactly one; with options, none may be empty.
+      if (hasOptions ? variantList.some((one) => Object.keys(one.optionValues).length === 0) : variantList.length !== 1) throw fail('invalid');
+      const known = new Map(variants.map((one) => [one.id, one]));
+      for (const [position, one] of variantList.entries()) {
+        const old = known.get(one.id);
+        if (old) {
+          // One taken away never comes back: sales and old devices point at it as it was.
+          if (old.retired) throw fail('invalid', 409);
+          // A known id keeps its price and cost: those change through POST /api/variants/:id/price.
+          await db.query('update variant set option_values = $2, position = $3 where id = $1', [
+            one.id, JSON.stringify(one.optionValues), position,
+          ]);
+        } else {
+          if (one.price === undefined) throw fail('invalid');
+          // A new variant on a saved product sells at a new price, so it needs the right to set one.
+          if (!can(roles, 'change_price')) throw fail('not_allowed');
+          if (one.cost !== undefined && one.cost !== null && !seeCost) throw fail('not_allowed');
+          await db.query(
+            `insert into variant (id, business_id, product_id, option_values, price, cost, position, created_by, device_id)
+             values ($1, current_business(), $2, $3, $4, $5, $6, $7, $8)`,
+            [one.id, productId, JSON.stringify(one.optionValues), one.price, one.cost ?? null, position, session.personId, session.deviceId],
+          );
+          await db.query(
+            `insert into price_change (id, business_id, variant_id, old_price, new_price, new_cost, created_by, device_id)
+             values ($1, current_business(), $2, null, $3, $4, $5, $6)`,
+            [crypto.randomUUID(), one.id, one.price, one.cost ?? null, session.personId, session.deviceId],
+          );
+        }
+      }
+      const kept = new Set(variantList.map((one) => one.id));
+      const retired = live.filter((one) => !kept.has(one.id)).map((one) => one.id);
+      if (retired.length) {
+        await db.query('update variant set retired_at = now() where id = any($1) and retired_at is null', [retired]);
+        // A retired variant's units go with it.
+        await db.query('update unit set retired_at = now() where variant_id = any($1) and retired_at is null', [retired]);
+      }
+      extra.before.variants = live;
+      extra.after.variants = variantList.map((one) => ({ id: one.id, optionValues: one.optionValues }));
+      live = variantList.map((one) => ({ id: one.id, optionValues: one.optionValues }));
+    }
+
+    if (unitList) {
+      const hasOptions = live.some((one) => Object.keys(one.optionValues).length > 0);
+      const liveIds = new Set(live.map((one) => one.id));
+      const { rows: units } = await db.query<{ id: string; variant_id: string; name: string; contains: number; price: number; retired: boolean }>(
+        `select u.id, u.variant_id, u.name, u.contains, u.price, u.retired_at is not null as retired
+         from unit u join variant v on v.id = u.variant_id where v.product_id = $1 for update of u`,
+        [productId],
+      );
+      const known = new Map(units.map((one) => [one.id, one]));
+      const mayPrice = can(roles, 'change_price');
+      for (const [position, one] of unitList.entries()) {
+        const variantId = hasOptions ? one.variantId : live[0]!.id;
+        if (hasOptions ? !variantId || !liveIds.has(variantId) : one.variantId !== undefined && one.variantId !== variantId) {
+          throw fail('invalid');
+        }
+        const old = known.get(one.id);
+        if (old) {
+          if (old.retired || old.variant_id !== variantId) throw fail('invalid', 409);
+          // A new size changes what a carton sells for, like a new price.
+          if ((old.price !== one.price || old.contains !== one.contains) && !mayPrice) throw fail('not_allowed');
+          await db.query('update unit set name = $2, position = $3 where id = $1', [one.id, one.name, position]);
+          // Price and size change in one step, with a price_change row (migration 013).
+          await db.query('select * from unit_change($1, $2, $3, null, $4, $5)', [one.id, one.price, one.contains, session.personId, session.deviceId]);
+        } else {
+          if (!mayPrice) throw fail('not_allowed');
+          await db.query(
+            `insert into unit (id, business_id, variant_id, name, contains, price, position, created_by, device_id)
+             values ($1, current_business(), $2, $3, $4, $5, $6, $7, $8)`,
+            [one.id, variantId, one.name, one.contains, one.price, position, session.personId, session.deviceId],
+          );
+          await db.query(
+            `insert into price_change (id, business_id, variant_id, unit_id, old_price, new_price, new_contains, created_by, device_id)
+             values ($1, current_business(), $2, $3, null, $4, $5, $6, $7)`,
+            [crypto.randomUUID(), variantId, one.id, one.price, one.contains, session.personId, session.deviceId],
+          );
+        }
+      }
+      const kept = new Set(unitList.map((one) => one.id));
+      const retired = units.filter((one) => !one.retired && !kept.has(one.id)).map((one) => one.id);
+      if (retired.length) await db.query('update unit set retired_at = now() where id = any($1) and retired_at is null', [retired]);
+      extra.before.units = units.filter((one) => !one.retired).map(({ id, variant_id, name, contains, price }) => ({ id, variantId: variant_id, name, contains, price }));
+      extra.after.units = unitList;
+    }
   }
 
   /** Manager and owner. Adds a price_change and never edits an old one. The same price again adds nothing. */
@@ -287,7 +454,7 @@ export class ProductsController {
       );
       const old = rows[0];
       if (!old) throw fail('not_found');
-      const product = await loadProduct(db, old.product_id, seeCost);
+      const product = await loadProduct(db, old.product_id, business.roles);
       return product.variants.find((variant) => variant.id === id)!;
     });
   }
@@ -305,15 +472,15 @@ export class ProductsController {
     const unitId = optional(input.unitId, nullable(check.uuid)) ?? null;
     return this.database
       .inBusiness(business.id, async (db) => {
-        const variant = await db.query('select from variant where id = $1 and product_id = $2', [variantId, id]);
+        const variant = await db.query('select from variant where id = $1 and product_id = $2 and retired_at is null', [variantId, id]);
         if (!variant.rowCount) throw fail('not_found');
         if (unitId !== null) {
-          const unit = await db.query('select from unit where id = $1 and variant_id = $2', [unitId, variantId]);
+          const unit = await db.query('select from unit where id = $1 and variant_id = $2 and retired_at is null', [unitId, variantId]);
           if (!unit.rowCount) throw fail('not_found');
         }
         await addBarcode(db, session, code, variantId, unitId, address);
         await touchProduct(db, id);
-        return loadProduct(db, id, can(business.roles, 'see_cost'));
+        return loadProduct(db, id, business.roles);
       })
       .catch(uniqueRefusal);
   }

@@ -24,7 +24,7 @@ export interface OutboxMessage {
 class EmailChannel implements Channel {
   private readonly transport;
 
-  constructor(private readonly mail: { smtpUrl: string; from: string }) {
+  constructor(private readonly mail: { smtpUrl: string; from: string; local: boolean }) {
     this.transport = nodemailer.createTransport(mail.smtpUrl);
   }
 
@@ -57,8 +57,10 @@ export class MessageSender {
       if (settings.outbox) this.keep(to, message);
     }
     const channel = kind === 'email' ? this.email : this.sms;
-    // Development and tests never write to anyone but the test address.
-    if (settings.isDevelopment && (!channel || to !== settings.testEmail)) return;
+    // Development and tests never write to anyone but the test address, except through a mail
+    // server on this computer, which keeps everything.
+    const local = kind === 'email' && settings.mail?.local === true;
+    if (settings.isDevelopment && (!channel || (to !== settings.testEmail && !local))) return;
     if (!channel) {
       console.error(`A message to ${hideContact(to)} could not be sent: no ${kind} provider is set up.`);
       throw fail('server_fault');
@@ -98,6 +100,10 @@ const TEXT = {
       subject: `Your Jumlisha code: ${code}`,
       text: `Your Jumlisha code is ${code}.\n\nIt works for 10 minutes. Do not share it with anyone. If you did not ask for it, you can ignore this email.`,
     }),
+    reset: (code: string): Message => ({
+      subject: `Your Jumlisha code: ${code}`,
+      text: `Someone asked to set a new Jumlisha password for this email. The code is ${code}.\n\nIt works for 10 minutes. Do not share it with anyone. If you did not ask for it, ignore this email: your password stays as it is.`,
+    }),
     invitation: (business: string, link: string): Message => ({
       // The subject carries no text chosen by the sender, and never a link.
       subject: 'You are invited to Jumlisha',
@@ -109,6 +115,10 @@ const TEXT = {
     code: (code: string): Message => ({
       subject: `Namba yako ya Jumlisha: ${code}`,
       text: `Namba yako ya kuthibitisha ya Jumlisha ni ${code}.\n\nInatumika kwa dakika 10. Usimpe mtu yeyote. Kama hukuiomba, puuza barua pepe hii.`,
+    }),
+    reset: (code: string): Message => ({
+      subject: `Namba yako ya Jumlisha: ${code}`,
+      text: `Mtu ameomba kuweka nenosiri jipya la Jumlisha kwa barua pepe hii. Namba ni ${code}.\n\nInatumika kwa dakika 10. Usimpe mtu yeyote. Kama hukuiomba, puuza barua pepe hii: nenosiri lako halitabadilika.`,
     }),
     invitation: (business: string, link: string): Message => ({
       subject: 'Umealikwa kwenye Jumlisha',

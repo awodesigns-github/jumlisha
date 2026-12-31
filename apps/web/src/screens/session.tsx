@@ -1,10 +1,18 @@
 import { LOCK_AFTER_IDLE_MINUTES, type Me } from '@jumlisha/shared';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router';
-import { useText } from '../ui/text';
+import { Button } from '../ui/button';
+import { Sheet } from '../ui/dialog';
+import { Notice } from '../ui/notice';
+import { fill, useText } from '../ui/text';
 import { say } from '../ui/toast';
 import { api } from './api';
+import { forgetSignedIn, openMe } from '../offline/offline-sign-in';
 import { chooseProductCopy } from '../offline/products-copy';
+
+// Loaded when first used: products-copy imports this file, and sale-store imports products-copy and
+// uses it as soon as it loads, so a plain import here would make a loop that breaks the app on load.
+const saleStore = () => import('../offline/sale-store');
 
 const LOCKED = 'jumlisha.locked';
 const LOCKED_FROM = 'jumlisha.lockedFrom';
@@ -14,7 +22,11 @@ interface Session {
   me: Me | null | undefined;
   setMe: (me: Me | null) => void;
   refresh: () => Promise<Me | null>;
-  signOut: () => Promise<void>;
+  /**
+   * Signs out. With sales of this person still to send, it asks first (rules.md, Working without
+   * internet 8). True when signed out, false when the person chose to stay.
+   */
+  signOut: (options?: { force?: boolean }) => Promise<boolean>;
   locked: boolean;
   lock: (path?: string) => void;
   unlocked: () => string;
@@ -32,6 +44,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const setMe = useCallback(
     (next: Me | null) => {
       chooseProductCopy(next?.current?.id ?? null);
+      void saleStore().then((store) => store.chooseSaleStore(next));
       setMeState(next);
       if (next && next.person.language !== languageRef.current) setLanguage(next.person.language);
     },
@@ -40,7 +53,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const refresh = useCallback(async () => {
     try {
-      const next = await api.me();
+      // From the device when our server does not answer, so the till opens without internet.
+      const next = (await openMe()).me;
       setMe(next);
       return next;
     } catch {
@@ -67,16 +81,34 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     return from;
   }, []);
 
-  const signOut = useCallback(async () => {
+  const meRef = useRef(me);
+  meRef.current = me;
+  const [unsent, setUnsent] = useState<{ count: number; answer: (leave: boolean) => void } | null>(null);
+
+  const signOut = useCallback(async ({ force = false }: { force?: boolean } = {}) => {
+    const person = meRef.current?.person.id;
+    if (!force && person) {
+      const count = await saleStore().then((store) => store.unsentCount(person)).catch(() => 0);
+      if (count > 0) {
+        const leave = await new Promise<boolean>((answer) => setUnsent({ count, answer }));
+        setUnsent(null);
+        if (!leave) return false;
+      }
+    }
     chooseProductCopy(null);
+    await saleStore().then((store) => store.chooseSaleStore(null));
+    void forgetSignedIn().catch(() => undefined);
     try {
       await api.signOut();
+    } catch {
+      // Without internet the device forgets the session anyway; the server ends it on its own.
     } finally {
       localStorage.removeItem(LOCKED);
       localStorage.removeItem(LOCKED_FROM);
       setLocked(false);
       setMeState(null);
     }
+    return true;
   }, []);
 
   const value = useMemo<Session>(() => ({ me, setMe, refresh, signOut, locked, lock, unlocked }), [me, setMe, refresh, signOut, locked, lock, unlocked]);
@@ -84,6 +116,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     <SessionContext.Provider value={value}>
       <IdleLock />
       {children}
+      <UnsentWarning ask={unsent} />
     </SessionContext.Provider>
   );
 }
@@ -95,7 +128,7 @@ export function useSession(): Session {
 }
 
 /** Screens a signed-out person may see. The idle lock leaves them alone. */
-const OPEN = ['/sign-in', '/register', '/setup', '/locked', '/invite/'];
+const OPEN = ['/sign-in', '/register', '/setup', '/locked', '/invite/', '/forgot'];
 
 /** Locks after 5 minutes without a touch. The server ends nothing; unlocking asks for the password again. */
 function IdleLock() {
@@ -131,4 +164,29 @@ function useSessionInside() {
   const session = useContext(SessionContext);
   if (!session) throw new Error('IdleLock needs SessionProvider');
   return session;
+}
+
+/** Signing out with sales not sent yet asks first. They stay on the device and go when this person signs in here again. */
+function UnsentWarning({ ask }: { ask: { count: number; answer: (leave: boolean) => void } | null }) {
+  const { t } = useText();
+  return (
+    <Sheet
+      open={ask !== null}
+      onOpenChange={(open) => !open && ask?.answer(false)}
+      title={t.unsent.title}
+      intro={fill(ask?.count === 1 ? t.unsent.introOne : t.unsent.intro, { count: ask?.count ?? 0 })}
+      actions={
+        <>
+          <Button variant="primary" wide onClick={() => ask?.answer(false)}>
+            {t.unsent.stay}
+          </Button>
+          <Button variant="danger" wide onClick={() => ask?.answer(true)}>
+            {t.unsent.leave}
+          </Button>
+        </>
+      }
+    >
+      <Notice tone="attention" title={t.unsent.keptTitle} detail={t.unsent.keptDetail} />
+    </Sheet>
+  );
 }

@@ -63,7 +63,7 @@ A person with several roles has all their rights together. An owner may approve 
 - Shillings only, as whole numbers. Show commas, no decimals. "TSh" appears on totals and buttons, not on every line.
 - Round only at the end of a line: weighed items and percentage discounts round to the nearest shilling, halves up.
 - Line total = quantity × unit price − line discount. Sale total = the sum of its lines − sale discount.
-- A sale discount is shared over the lines in proportion, so a return gives back what was really paid. The last line takes the rounding.
+- A sale discount is shared over the lines in proportion, so a return gives back what was really paid. Each line gets its share rounded down, and the shillings left over go one each to the lines with the largest remainders, the later line first on a tie. No line gets more than its own total. (Settled on 31 December 2026; the earlier rule, "the last line takes the rounding", could make the last line negative.)
 - Payments must equal the total. Only cash may be more, and the difference is the change.
 - Expected cash = opening cash + cash sales + cash added − cash refunds − cash taken out.
 - Slip numbers count up on each till. A sale is found by till and number together, so two offline tills never clash. Show the till when the shop has more than one.

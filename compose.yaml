@@ -12,5 +12,10 @@ services:
       test: ['CMD', 'pg_isready', '-h', '127.0.0.1', '-U', 'postgres']
       interval: 1s
       retries: 30
+  # A mock mail server for development and tests. Nothing leaves this computer.
+  # Read the mail at http://127.0.0.1:8025.
+  mail:
+    image: axllent/mailpit:latest
+    ports: ['127.0.0.1:1025:1025', '127.0.0.1:8025:8025']
 volumes:
   db:
