@@ -301,7 +301,7 @@ export class ProductsController {
         if (change.category_id !== undefined) await this.needCategory(db, change.category_id);
         const extra: { before: Record<string, unknown>; after: Record<string, unknown> } = { before: {}, after: {} };
         if (variantList || unitList) {
-          await this.changeVariantsAndUnits(db, session, business.roles, id, variantList, unitList, seeCost, extra);
+          await this.changeVariantsAndUnits(db, session, business.roles, id, variantList, unitList, seeCost, extra, helperOnly);
         }
         // Column names come from the fixed list above, never from the request.
         const sets = [...fields.map(([column], i) => `${column} = $${i + 2}`), 'updated_at = now()'].join(', ');
@@ -327,11 +327,34 @@ export class ProductsController {
     unitList: ListedUnit[] | undefined,
     seeCost: boolean,
     extra: { before: Record<string, unknown>; after: Record<string, unknown> },
+    helperOnly = false,
   ): Promise<void> {
-    const { rows: variants } = await db.query<{ id: string; option_values: Record<string, string>; retired: boolean }>(
-      'select id, option_values, retired_at is not null as retired from variant where product_id = $1 order by position, created_at, id for update',
+    const { rows: variants } = await db.query<{ id: string; option_values: Record<string, string>; retired: boolean; needs_price: boolean }>(
+      `select id, option_values, retired_at is not null as retired, needs_price from variant where product_id = $1
+       order by position, created_at, id for update`,
       [productId],
     );
+    // A helper changes only options that still wait for a price. A priced one stays as it is: not
+    // retired, not renamed, and its units unchanged.
+    if (helperOnly && variantList) {
+      for (const priced of variants.filter((one) => !one.retired && !one.needs_price)) {
+        const listed = variantList.find((one) => one.id === priced.id);
+        if (!listed || !sameOptions(listed.optionValues, priced.option_values)) throw fail('not_allowed');
+      }
+    }
+    if (helperOnly && unitList) {
+      const { rows: units } = await db.query<{ id: string; variant_id: string; name: string; contains: number; price: number }>(
+        `select u.id, u.variant_id, u.name, u.contains, u.price from unit u join variant v on v.id = u.variant_id
+         where v.product_id = $1 and u.retired_at is null and v.retired_at is null`,
+        [productId],
+      );
+      const same = units.length === unitList.length && units.every((unit) => {
+        const listed = unitList.find((one) => one.id === unit.id);
+        return listed && listed.name === unit.name && listed.contains === unit.contains && listed.price === unit.price
+          && (listed.variantId === undefined || listed.variantId === unit.variant_id);
+      });
+      if (!same) throw fail('not_allowed');
+    }
     let live = variants.filter((one) => !one.retired).map((one) => ({ id: one.id, optionValues: one.option_values }));
 
     if (variantList) {
