@@ -38,3 +38,13 @@ Every remaining Stage 2 test in `tests.md` passes. Two checks are by hand and ar
 - **Profit** leaves out lines sold without a known cost.
 - **Removing a device** ends its sessions and approval keys and keeps its till number, so slip numbers never clash. The owner cannot remove the device they are using.
 - **Backups:** `apps/api/scripts/backup.sh` and `restore.sh`, see `docs/hosting.md`. **Joseph decided on 31 December 2026 to keep backups by hand for now**; a nightly backup needs paid storage outside Railway.
+
+## Found while building the screens
+
+Built to the docs where Figma differs:
+- 6.2 counts coins as one amount; the till is counted by every note and coin.
+- 6.3 has "Count again" and an optional explanation; a till is counted once, and a difference needs an explanation.
+- 5.3 picks the new item inside Returns; a swap goes on to Sell and Pay.
+- Not in the contract, so not built: 9.3 "Selling most" and "Not moving", "Mark as checked" and "Mark as seen", a branch field, a printer section (waits for the printer trial), and 9.8's separate files (one zip is offered).
+
+Left for the fix round: business details on the slip, and opening a return or a till close from "Needs your attention" (only a summary today).
