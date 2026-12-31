@@ -45,7 +45,9 @@ Every remaining Stage 1 test in `tests.md` passes, including the offline trial a
 - Every product gets stock movements, but "Check shelf" is set only for counted products. A sale updates the product's change time, so other tills fetch the new stock.
 - `cost_at_sale` is the variant's cost per piece, kilogram or litre.
 - A retired variant's barcode stops finding it but stays taken. A changed unit size needs the right to change prices.
-- Production needs `APPROVAL_SECRET` (at least 32 characters) or the server refuses to start.
+- Production needs `APPROVAL_SECRET` and `DEVICE_KEY_SECRET` (at least 32 characters each) or the server refuses to start.
+- A removed seller's sales are accepted and flagged only if their shift was opened and the sale made before the role changed; later ones are refused and kept aside on the device (replaces the earlier "whatever the device time").
+- Offline approvals are signed on the device with a key the server gives each manager and owner on that device; an unsigned or wrong one is refused.
 
 ## Found while building the screens
 

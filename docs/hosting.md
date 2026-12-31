@@ -15,7 +15,7 @@ Every merge to `main` deploys web and api. The scanning trial is at `/trial/scan
 
 Secrets are made by Railway (`${{secret()}}`) and live only in the service settings, never in the repository.
 
-- **api:** `ADMIN_DATABASE_URL` (the database owner, for migrations only; the server starts without it), `DATABASE_URL` (the user `jumlisha_app` with `APP_DB_PASSWORD`), `HOST=::`, `PORT=3300`, `APP_URL` (the web address), `TRUST_PROXY=2` (Railway's edge and Caddy), `SMTP_URL=smtp://mail.railway.internal:1025`, `MAIL_FROM`, `APPROVAL_SECRET`. The start command sets `NODE_ENV=production`.
+- **api:** `ADMIN_DATABASE_URL` (the database owner, for migrations only; the server starts without it), `DATABASE_URL` (the user `jumlisha_app` with `APP_DB_PASSWORD`), `HOST=::`, `PORT=3300`, `APP_URL` (the web address), `TRUST_PROXY=2` (Railway's edge and Caddy), `SMTP_URL=smtp://mail.railway.internal:1025`, `MAIL_FROM`, `APPROVAL_SECRET`, `DEVICE_KEY_SECRET` (encrypts the managers' device keys). The start command sets `NODE_ENV=production`.
 - **web:** `API_ADDRESS=http://api.railway.internal:3300`, `PORT=8080`.
 - **mail:** `MP_UI_AUTH`, and the SMTP and inbox listening on IPv6 for the private network.
 
