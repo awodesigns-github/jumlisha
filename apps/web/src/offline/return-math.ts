@@ -7,8 +7,10 @@
  * - A returned line gives back what was really paid: returnValue() on the line's paid total (after
  *   its own discount and its share of the sale discount), counted on the running total, so returning
  *   a line in parts always adds up to exactly its total.
- * - Money going out needs a manager or owner to approve 'refund'. Changing what comes back drops an
- *   approval given before.
+ * - Money going out needs a manager or owner to approve 'refund', for that amount. Changing what
+ *   comes back drops an approval given before.
+ * - Refunds go back the way the sale was paid (security review): by each method at most what was
+ *   paid with it (cash less the change), less what earlier returns gave back by that method.
  */
 import { type Approval, type BaseUnit, type Payment, type PaymentMethod, type ReturnLine, type ReturnNew, returnValue } from '@jumlisha/shared';
 
@@ -44,6 +46,12 @@ export interface SaleToReturn {
   onDevice: boolean;
   /** The server answered, so returns made on other devices are counted in `returned`. */
   checkedOnline: boolean;
+  /**
+   * What may still go back by each method, for a sale made on this device: paid with it (cash less
+   * the change) less this device's earlier refunds of the sale. Null for a sale found only on the
+   * server, whose payments the device does not know; the server checks it either way.
+   */
+  refundable: { method: PaymentMethod; most: number }[] | null;
 }
 
 export interface ReturnDraftLine {
@@ -111,22 +119,55 @@ export interface RefundInput {
   reference?: string | null;
 }
 
-export type RefundProblem = 'amount' | 'not_equal' | 'reference_needed' | 'too_many';
+export type RefundProblem = 'amount' | 'not_equal' | 'reference_needed' | 'too_many' | 'method';
 
-/** Refunds must add up to exactly the money going out, each a whole number of at least 1. */
-export function refundProblem(refunds: readonly RefundInput[], moneyOut: number, normal: (reference: string) => string | null): RefundProblem | null {
+type Refundable = SaleToReturn['refundable'];
+
+/**
+ * The methods money may go back by, and at most how much by each, for `moneyOut`. Only methods the
+ * sale was paid with. Null when the device does not know the sale's payments (offer cash; the
+ * server checks).
+ */
+export function refundChoices(sale: SaleToReturn, moneyOut: number): { method: PaymentMethod; most: number }[] | null {
+  return sale.refundable?.filter((one) => one.most > 0).map((one) => ({ method: one.method, most: Math.min(one.most, moneyOut) })) ?? null;
+}
+
+/**
+ * Refunds must add up to exactly the money going out, each a whole number of at least 1, non-cash
+ * with the reference of the transfer, and by each method at most what may go back by it.
+ */
+export function refundProblem(
+  refunds: readonly RefundInput[], moneyOut: number, normal: (reference: string) => string | null, refundable: Refundable = null,
+): RefundProblem | null {
   if (refunds.length > 10) return 'too_many';
   for (const one of refunds) {
     if (!Number.isSafeInteger(one.amount) || one.amount < 1) return 'amount';
     if (one.method !== 'cash' && !(one.reference && normal(one.reference))) return 'reference_needed';
   }
+  if (refundable) {
+    for (const method of new Set(refunds.map((one) => one.method))) {
+      const asked = refunds.filter((one) => one.method === method).reduce((a, b) => a + b.amount, 0);
+      if (asked > (refundable.find((one) => one.method === method)?.most ?? 0)) return 'method';
+    }
+  }
   return refunds.reduce((a, b) => a + b.amount, 0) === moneyOut ? null : 'not_equal';
 }
 
-/** The refunds to send: all in cash when the screen gave none. */
-export function refundsOf(refunds: readonly RefundInput[] | undefined, moneyOut: number, normal: (reference: string) => string | null): Payment[] {
-  const given = refunds ?? (moneyOut > 0 ? [{ method: 'cash' as const, amount: moneyOut }] : []);
-  const problem = refundProblem(given, moneyOut, normal);
+/**
+ * The refunds when the screen gives none: all in cash, but only when cash may cover it (the sale
+ * was paid in cash, or its payments are not known here). Null when the screen must choose.
+ */
+export function defaultRefunds(sale: SaleToReturn, moneyOut: number): RefundInput[] | null {
+  if (moneyOut === 0) return [];
+  const cash = sale.refundable === null ? Infinity : (sale.refundable.find((one) => one.method === 'cash')?.most ?? 0);
+  return cash >= moneyOut ? [{ method: 'cash', amount: moneyOut }] : null;
+}
+
+/** The refunds to send: defaultRefunds when the screen gave none. Throws RangeError with the problem. */
+export function refundsOf(refunds: readonly RefundInput[] | undefined, moneyOut: number, normal: (reference: string) => string | null, sale: SaleToReturn): Payment[] {
+  const given = refunds ?? defaultRefunds(sale, moneyOut);
+  if (!given) throw new RangeError('Refunds: method');
+  const problem = refundProblem(given, moneyOut, normal, sale.refundable);
   if (problem) throw new RangeError(`Refunds: ${problem}`);
   return given.map((one) => ({
     id: crypto.randomUUID(),
@@ -162,6 +203,9 @@ export function returnOf(
     swapCredit: swap?.credit ?? 0,
     swapSaleId: swap?.saleId ?? null,
     refunds,
-    approvals: ret.approvals.map(({ id, action, approvedBy, method, token }) => ({ id, action, approvedBy, method, token })),
+    // A refund approval holds only for the money it was given for.
+    approvals: ret.approvals
+      .filter((one) => one.action !== 'refund' || one.amount === refunds.reduce((a, b) => a + b.amount, 0))
+      .map(({ id, action, amount, approvedBy, method, token }) => ({ id, action, amount, approvedBy, method, token })),
   };
 }

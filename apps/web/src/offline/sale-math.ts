@@ -171,14 +171,44 @@ export function totalsOf(draft: Draft): Totals {
 }
 
 /**
+ * The amount an approval of `action` on this draft is bound to (security review, phase 5): the
+ * sale's whole discount; the payments whose reference was used before or twice; the money a swap
+ * gives back. An approval whose amount is no longer this does not count, and is asked again.
+ */
+export function approvalAmountOf(draft: Draft, action: ApprovalAction, totals = totalsOf(draft)): number {
+  switch (action) {
+    case 'discount_above_limit':
+      return totals.discount;
+    case 'reference_used_before': {
+      const references = draft.payments.flatMap((one) => (one.reference ? [one.reference] : []));
+      const used = new Set([
+        ...references.filter((one, i) => references.indexOf(one) !== i),
+        ...draft.payments.flatMap((one) => (one.reference && one.usedBefore ? [one.reference] : [])),
+      ]);
+      return draft.payments.filter((one) => one.reference && used.has(one.reference)).reduce((a, b) => a + b.amount, 0);
+    }
+    case 'refund':
+      return totals.moneyOut;
+    case 'close_shift':
+      return 0;
+  }
+}
+
+/** The approvals of this draft that still hold: each for the amount it would be asked for now. */
+function heldApprovals(draft: Draft, totals: Totals): Approval[] {
+  return draft.approvals.filter((one) => one.amount === approvalAmountOf(draft, one.action, totals));
+}
+
+/**
  * The approvals the sale still needs. A cashier's discounts (line and sale together) above the
  * cashier's limit need a manager; a manager or owner gives any discount. A reference used before
  * needs a manager. The server checks both again.
  */
 export function approvalsNeeded(draft: Draft, roles: readonly Role[], discountLimitPercent: number | null): ApprovalAction[] {
   const needed: ApprovalAction[] = [];
-  const has = (action: ApprovalAction) => draft.approvals.some((one) => one.action === action);
   const totals = totalsOf(draft);
+  const held = heldApprovals(draft, totals);
+  const has = (action: ApprovalAction) => held.some((one) => one.action === action);
   const unlimited = roles.includes('manager') || roles.includes('owner') || discountLimitPercent === null;
   if (!unlimited && totals.discount > percentOf(totals.subtotal, discountLimitPercent) && !has('discount_above_limit')) {
     needed.push('discount_above_limit');
@@ -189,7 +219,7 @@ export function approvalsNeeded(draft: Draft, roles: readonly Role[], discountLi
     needed.push('reference_used_before');
   }
   // A swap needs a manager or owner only when money goes out.
-  if (draft.swap && totals.moneyOut > 0 && !draft.swap.approvals.some((one) => one.action === 'refund')) needed.push('refund');
+  if (draft.swap && totals.moneyOut > 0 && !draft.swap.approvals.some((one) => one.action === 'refund' && one.amount === totals.moneyOut)) needed.push('refund');
   return needed;
 }
 
@@ -371,7 +401,8 @@ export function saleOf(draft: Draft, shiftId: string, number: number, deviceTime
     total: totals.total,
     payments: draft.payments.map(({ id, method, amount, reference }) => ({ id, method, amount, reference })),
     change: totals.change,
-    approvals: draft.approvals.map(({ id, action, approvedBy, method, token }) => ({ id, action, approvedBy, method, token })),
+    // Only approvals that still hold for their amount are sent.
+    approvals: heldApprovals(draft, totals).map(({ id, action, amount, approvedBy, method, token }) => ({ id, action, amount, approvedBy, method, token })),
     parkedSaleId: draft.parkedSaleId,
     // Sent only on a swap, so a plain sale stays as phase 3 sent it.
     ...(draft.swap ? { credit: { returnId: draft.swap.id, amount: totals.credit } } : {}),

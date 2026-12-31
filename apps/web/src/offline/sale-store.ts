@@ -36,12 +36,13 @@ import {
 import { useSyncExternalStore } from 'react';
 import { deviceId } from '../screens/api';
 import { done, openDatabase, result, strict } from './idb';
+import { chooseBusinessDetails } from './business-copy';
 import { checkApproverOffline, rememberApprover } from './offline-sign-in';
 import { copyPulledFrom, onCopyPulled, productOnDevice, productsOnDevice, refreshProductCopy } from './products-copy';
 import { type RefundInput, type ReturnDraft, returnOf, refundsOf, returnTotalOf, withoutRefundApproval } from './return-math';
 import {
   type Draft, type DraftPayment, type ItemToAdd, type PaymentProblem, type Totals,
-  addItem as addItemTo, approvalsNeeded as needsOf, approvalTargetOf, baseQuantity, emptyDraft, normalReference, parkedOf, paymentProblem,
+  addItem as addItemTo, approvalAmountOf, approvalsNeeded as needsOf, approvalTargetOf, baseQuantity, emptyDraft, normalReference, parkedOf, paymentProblem,
   removeLine as removeLineFrom, removePayment as removePaymentFrom, saleOf, setLineDiscount as setLineDiscountOf,
   setQuantity as setQuantityOf, setSaleDiscount as setSaleDiscountOf, totalsOf, withApproval, withPayment,
 } from './sale-math';
@@ -404,6 +405,7 @@ export function chooseSaleStore(me: Me | null): void {
     return;
   }
   chooseStockCopy(businessId, me?.current?.roles ?? []);
+  chooseBusinessDetails(businessId);
   const old = store;
   store = null;
   readyFlag = false;
@@ -640,19 +642,23 @@ export type ApprovalResult =
  * Online through POST /api/approvals (its `saleId` carries the target). Only when our server gives
  * no answer at all (no network, or no answer in 10 seconds) is the password checked on the device,
  * against the sealed DeviceKey of a manager who signed in or approved here before; the approval is
- * then signed with that key for the server to check. A manager may not approve what they started
+ * then signed with that key for the server to check. `amount` is bound into it (ApprovalAsk.amount).
+ * A manager may not approve what they started
  * themselves; an owner may, and the server flags it. A cashier approves nothing.
  * A refusal is final. A server error throws SaleStoreError('server'), and nothing is checked offline.
  * It never changes who is signed in. For sale-store.ts and day-store.ts.
  */
-export async function signApproval(action: ApprovalAction, targetId: string, login: string, password: string): Promise<ApprovalResult> {
+export async function signApproval(action: ApprovalAction, targetId: string, amount: number, login: string, password: string): Promise<ApprovalResult> {
   const s = current();
-  const answer = await ask('POST', '/approvals', { action, saleId: targetId, login, password }, 10_000);
+  if (!Number.isSafeInteger(amount)) throw new RangeError('The amount approved must be a whole number');
+  const answer = await ask('POST', '/approvals', { action, saleId: targetId, amount, login, password }, 10_000);
   if (answer.answered) {
     if (answer.status === 200) {
       const token = answer.body as ApprovalToken;
-      if (token.deviceKey) void rememberApprover(token.deviceKey, login, s.businessId, password);
-      return { ok: true, approval: { id: token.approvalId, action, approvedBy: token.approvedBy, method: 'online', token: token.token }, method: 'online' };
+      // The approver's key comes sealed under their password; opened and kept sealed on the device.
+      // Waited for (about a second), so an approval right after, without internet, finds it. Never throws.
+      if (token.sealedKey) await rememberApprover(token.sealedKey, login, s.businessId, password, token.approvedBy === s.personId ? s.roles : undefined);
+      return { ok: true, approval: { id: token.approvalId, action, amount, approvedBy: token.approvedBy, method: 'online', token: token.token }, method: 'online' };
     }
     const code = (answer.body as { code?: string }).code;
     if (code === 'paused') return { ok: false, why: 'paused' };
@@ -667,18 +673,21 @@ export async function signApproval(action: ApprovalAction, targetId: string, log
   }
   if (checked.personId === s.personId && !checked.isOwner) return { ok: false, why: 'not_allowed' };
   const id = crypto.randomUUID();
-  const token = await checked.sign(`${id}|${targetId}|${action}|${checked.personId}|${deviceId()}`);
-  return { ok: true, approval: { id, action, approvedBy: checked.personId, method: 'offline', token }, method: 'offline' };
+  const token = await checked.sign(`${id}|${targetId}|${action}|${checked.personId}|${deviceId()}|${amount}`);
+  return { ok: true, approval: { id, action, amount, approvedBy: checked.personId, method: 'offline', token }, method: 'offline' };
 }
 
 /**
  * A manager or owner signs for one action on the open sale, as signApproval. On a swap, 'refund' is
- * signed for its return and kept there. The approval is added to the open sale if it is still open.
+ * signed for its return and kept there, for the money going out. Each approval is bound to its amount
+ * (approvalAmountOf); if the sale changes that amount, approvalsNeeded asks for it again. The approval
+ * is added to the open sale if it is still open.
  */
 export async function askApproval(action: ApprovalAction, login: string, password: string): Promise<ApprovalResult> {
   const s = current();
   const saleId = s.draft.id;
-  const answer = await signApproval(action, approvalTargetOf(s.draft, action), login, password);
+  // Bound to the amount as it is now; a change to it afterwards means asking again.
+  const answer = await signApproval(action, approvalTargetOf(s.draft, action), approvalAmountOf(s.draft, action), login, password);
   if (answer.ok && store === s && s.draft.id === saleId) change(withApproval(s.draft, answer.approval));
   return answer;
 }
@@ -770,19 +779,26 @@ function containsOf(businessId: string, variantId: string, unitId: string | null
   return undefined;
 }
 
-/** Of each line of a sale, how much came back in the returns kept on this device. Inside `read`. */
-export async function returnedHere(read: IDBTransaction, saleId: string): Promise<{ all: Map<string, number>; unconfirmed: Map<string, number> }> {
+/**
+ * Of each line of a sale, how much came back in the returns kept on this device, and how much of the
+ * sale these gave back by each method. Inside `read`.
+ */
+export async function returnedHere(
+  read: IDBTransaction, saleId: string,
+): Promise<{ all: Map<string, number>; unconfirmed: Map<string, number>; refunded: Map<PaymentMethod, number> }> {
   const kept = await result(read.objectStore('return').index('sale').getAll(saleId) as IDBRequest<KeptReturn[]>);
   const confirmed = await Promise.all(kept.map((one) => result(read.objectStore('confirmed').getKey(one.id))));
   const all = new Map<string, number>();
   const unconfirmed = new Map<string, number>();
+  const refunded = new Map<PaymentMethod, number>();
   kept.forEach((one, i) => {
+    for (const refund of one.ret.refunds) refunded.set(refund.method, (refunded.get(refund.method) ?? 0) + refund.amount);
     for (const line of one.ret.lines) {
       all.set(line.saleLineId, (all.get(line.saleLineId) ?? 0) + line.quantity);
       if (confirmed[i] === undefined) unconfirmed.set(line.saleLineId, (unconfirmed.get(line.saleLineId) ?? 0) + line.quantity);
     }
   });
-  return { all, unconfirmed };
+  return { all, unconfirmed, refunded };
 }
 
 /**
@@ -851,8 +867,9 @@ export async function finishReturn(ret: ReturnDraft, options: { refunds?: Refund
   await s.ready;
   const { till, shiftId } = readyToReturn(s, ret);
   const value = returnTotalOf(ret);
-  if (value > 0 && !ret.approvals.some((one) => one.action === 'refund')) throw new SaleStoreError('approval_needed');
-  const refunds = refundsOf(options.refunds, value, normalReference);
+  // An approval holds only for the money it was given for.
+  if (value > 0 && !ret.approvals.some((one) => one.action === 'refund' && one.amount === value)) throw new SaleStoreError('approval_needed');
+  const refunds = refundsOf(options.refunds, value, normalReference, ret.sale);
   const body = returnOf(ret, { tillId: till.id, shiftId, deviceTime: new Date().toISOString() }, null, refunds);
   const write = strict(needDb(s), ['return', 'confirmed', 'movement', 'waiting']);
   const saved = done(write);
@@ -911,7 +928,7 @@ export async function finishSwap(options: { refunds?: RefundInput[] } = {}): Pro
   const totals = totalsOf(draft);
   if (!totals.isPaid) throw new SaleStoreError('not_paid');
   if (needsOf(draft, s.roles, s.discountLimitPercent).length) throw new SaleStoreError('approval_needed');
-  const refunds = refundsOf(options.refunds, totals.moneyOut, normalReference);
+  const refunds = refundsOf(options.refunds, totals.moneyOut, normalReference, ret.sale);
   const fixed: Draft = { ...draft, tillId: till.id, isPractice: false };
   s.finished.add(draft.id);
   await s.writing;

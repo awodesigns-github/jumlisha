@@ -42,7 +42,7 @@ import {
 import { useCallback, useEffect, useState } from 'react';
 import { done, result, strict } from './idb';
 import { findOnDevice, productsOnDevice } from './products-copy';
-import { type ReturnDraft, type ReturnableLine, type SaleToReturn } from './return-math';
+import { type ReturnDraft, type ReturnableLine, type SaleToReturn, returnTotalOf } from './return-math';
 import {
   dayWork, onSent, queued, returnedHere, SaleStoreError, shiftMoved, signApproval,
   type ApprovalResult, type DayWork, type KeptReturn, type KeptSale, type KeptShift, type KeptShiftCount,
@@ -51,7 +51,7 @@ import {
 import { ask } from './server';
 
 export {
-  newReturn, refundProblem, returnEverything, returnTotalOf, setReturnLine, setReturnReason,
+  defaultRefunds, newReturn, refundChoices, refundProblem, returnEverything, returnTotalOf, setReturnLine, setReturnReason,
   type RefundInput, type RefundProblem, type ReturnableLine, type ReturnDraft, type ReturnDraftLine, type SaleToReturn,
 } from './return-math';
 export { beginSwap, cancelSwap, finishReturn, finishSwap, type ReturnFinished } from './sale-store';
@@ -170,7 +170,7 @@ export async function findSales(query: SaleQuery): Promise<FoundSales> {
   const read = w.db.transaction(['return', 'confirmed']);
   const fromDevice = await Promise.all(
     here.map(async (kept): Promise<SaleToReturn> => {
-      const { all, unconfirmed } = await returnedHere(read, kept.id);
+      const { all, unconfirmed, refunded } = await returnedHere(read, kept.id);
       const server = serverOf.get(kept.id);
       const lines = kept.sale.lines.map((line): ReturnableLine => {
         const serverLine = server?.lines.find((one) => one.id === line.id);
@@ -181,9 +181,14 @@ export async function findSales(query: SaleQuery): Promise<FoundSales> {
           measure: measureOf(w.businessId, line.variantId, line.pricedPer), returned, left: line.quantity - returned,
         };
       });
+      // Back the way it was paid: by each method what was paid with it (cash less the change), less earlier refunds.
+      const paid = new Map<PaymentMethod, number>();
+      for (const one of kept.sale.payments) paid.set(one.method, (paid.get(one.method) ?? 0) + one.amount);
+      if (paid.has('cash')) paid.set('cash', paid.get('cash')! - kept.sale.change);
+      const refundable = [...paid].map(([method, amount]) => ({ method, most: Math.max(0, amount - (refunded.get(method) ?? 0)) }));
       return {
         id: kept.id, tillNumber: w.till!.number, number: kept.sale.number, deviceTime: kept.sale.deviceTime, total: kept.sale.total, lines,
-        onDevice: true, checkedOnline,
+        onDevice: true, checkedOnline, refundable,
       };
     }),
   );
@@ -201,7 +206,8 @@ export async function findSales(query: SaleQuery): Promise<FoundSales> {
             returned, left: line.quantity - returned,
           };
         });
-        return { id: one.id, tillNumber: one.tillNumber, number: one.number, deviceTime: one.deviceTime, total: one.total, lines, onDevice: false, checkedOnline };
+        // SaleForReturn does not say how it was paid: the server checks the refunds' methods.
+        return { id: one.id, tillNumber: one.tillNumber, number: one.number, deviceTime: one.deviceTime, total: one.total, lines, onDevice: false, checkedOnline, refundable: null };
       }),
   );
   const sales = [...fromDevice, ...fromServer].sort((a, b) => b.deviceTime.localeCompare(a.deviceTime)).slice(0, MOST);
@@ -211,13 +217,13 @@ export async function findSales(query: SaleQuery): Promise<FoundSales> {
 export type ReturnApprovalResult = Exclude<ApprovalResult, { ok: true }> | (Extract<ApprovalResult, { ok: true }> & { ret: ReturnDraft });
 
 /**
- * A manager or owner approves the money going out of this return ('refund'), online or offline.
+ * A manager or owner approves the money going out of this return ('refund'), for its value, online or offline.
  * A manager may not approve a return they started; an owner may, and the server flags it. A cashier
  * never approves. On success, `ret` is the return with the approval: keep it. Changing what comes
  * back afterwards drops the approval.
  */
 export async function askReturnApproval(ret: ReturnDraft, login: string, password: string): Promise<ReturnApprovalResult> {
-  const answer = await signApproval('refund', ret.id, login, password);
+  const answer = await signApproval('refund', ret.id, returnTotalOf(ret), login, password);
   if (!answer.ok) return answer;
   return { ...answer, ret: { ...ret, approvals: [...ret.approvals.filter((one) => one.action !== 'refund'), answer.approval] } };
 }
@@ -300,8 +306,7 @@ export type Closing =
   | ({ state: 'counted' } & Counted);
 
 /** The expected cash of a shift from the device's own records. Only called once its count is saved. */
-async function expectedOnDevice(w: DayWork, shift: KeptShift): Promise<Counted['device']> {
-  const read = w.db.transaction(['sale', 'return', 'cash']);
+async function expectedOnDevice(read: IDBTransaction, shift: KeptShift): Promise<Counted['device']> {
   const [sales, returns, cash] = await Promise.all([
     result(read.objectStore('sale').index('shift').getAll(shift.id) as IDBRequest<KeptSale[]>),
     result(read.objectStore('return').index('shift').getAll(shift.id) as IDBRequest<KeptReturn[]>),
@@ -330,7 +335,7 @@ async function expectedOnDevice(w: DayWork, shift: KeptShift): Promise<Counted['
 }
 
 async function countedOf(w: DayWork, shift: KeptShift, kept: KeptShiftCount): Promise<Counted> {
-  const device = await expectedOnDevice(w, shift);
+  const device = await expectedOnDevice(w.db.transaction(['sale', 'return', 'cash']), shift);
   device.difference = kept.count.counted - device.expected;
   const closed = (await result(w.db.transaction('shiftClose').objectStore('shiftClose').getKey(shift.id))) !== undefined;
   const server = kept.server;
@@ -370,18 +375,27 @@ export async function saveCount(byNote: readonly NoteCount[]): Promise<Counted> 
   }
   const notes = DENOMINATIONS.map((note) => ({ note, count: byNote.find((one) => one.note === note)?.count ?? 0 }));
   const counted = notes.reduce((a, b) => a + b.note * b.count, 0);
-  const count: ShiftCount = { byNote: notes, counted, deviceTime: new Date().toISOString() };
-  const kept: KeptShiftCount = { shiftId: shift.id, personId: w.personId, count, server: null, refused: null };
+  const deviceTime = new Date().toISOString();
 
-  const write = strict(w.db, ['shiftCount', 'waiting']);
+  // One transaction: the count is written first, then the device's expected figure is read for the
+  // server (ShiftCount.expected), and none of it is shown before the whole is on the disk.
+  const write = strict(w.db, ['shiftCount', 'waiting', 'sale', 'return', 'cash']);
   const saved = done(write);
-  // add, not put: a second window counting the same shift fails here.
-  write.objectStore('shiftCount').add(kept);
-  write.objectStore('waiting').add({ kind: 'shiftCount', id: shift.id, personId: w.personId, body: { shiftId: shift.id, count } satisfies ShiftCountBody } satisfies Waiting);
+  let kept: KeptShiftCount;
   try {
+    const counts = write.objectStore('shiftCount');
+    // add, not put: a second window counting the same shift fails here.
+    counts.add({ shiftId: shift.id, personId: w.personId, count: { byNote: notes, counted, deviceTime }, server: null, refused: null } satisfies KeptShiftCount);
+    const { expected } = await expectedOnDevice(write, shift);
+    const count: ShiftCount = { byNote: notes, counted, deviceTime, expected };
+    kept = { shiftId: shift.id, personId: w.personId, count, server: null, refused: null };
+    counts.put(kept);
+    write.objectStore('waiting').add({ kind: 'shiftCount', id: shift.id, personId: w.personId, body: { shiftId: shift.id, count } satisfies ShiftCountBody } satisfies Waiting);
     await saved;
   } catch (error) {
-    if ((error as DOMException | null)?.name === 'ConstraintError') throw new SaleStoreError('counted');
+    await saved.catch(() => undefined);
+    const name = (error as DOMException | null)?.name;
+    if (name === 'ConstraintError' || (name === 'AbortError' && write.error?.name === 'ConstraintError')) throw new SaleStoreError('counted');
     throw error;
   }
   shiftMoved(w, shift.id, 'counted');
@@ -431,8 +445,11 @@ export function useClosing(): { closing: Closing | null; problem: string | null;
 export async function askCloseApproval(login: string, password: string): Promise<ApprovalResult> {
   const w = await dayWork();
   const shift = openShiftOf(w);
-  if (!w.shiftCounted) throw new SaleStoreError('not_counted');
-  return signApproval('close_shift', shift.id, login, password);
+  const kept = await result(w.db.transaction('shiftCount').objectStore('shiftCount').get(shift.id) as IDBRequest<KeptShiftCount | undefined>);
+  if (!kept) throw new SaleStoreError('not_counted');
+  // Bound to the difference as known now: the server's when it answered, else the device's.
+  const { difference } = await countedOf(w, shift, kept);
+  return signApproval('close_shift', shift.id, difference, login, password);
 }
 
 /**
@@ -445,12 +462,13 @@ export async function closeShift(options: { explanation: string | null; approval
   const shift = openShiftOf(w);
   const kept = await result(w.db.transaction('shiftCount').objectStore('shiftCount').get(shift.id) as IDBRequest<KeptShiftCount | undefined>);
   if (!kept) throw new SaleStoreError('not_counted');
-  if (options.approval.action !== 'close_shift') throw new SaleStoreError('approval_needed');
   const summary = await countedOf(w, shift, kept);
+  // The approval holds for the difference it was given for. If the server's answer changed it since, ask again.
+  if (options.approval.action !== 'close_shift' || options.approval.amount !== summary.difference) throw new SaleStoreError('approval_needed');
   const explanation = options.explanation?.trim().slice(0, 500) || null;
   if (summary.difference !== 0 && !explanation) throw new SaleStoreError('explanation_needed');
-  const { id, action, approvedBy, method, token } = options.approval;
-  const close: ShiftClose = { explanation, deviceTime: new Date().toISOString(), approvals: [{ id, action, approvedBy, method, token }] };
+  const { id, action, amount, approvedBy, method, token } = options.approval;
+  const close: ShiftClose = { explanation, deviceTime: new Date().toISOString(), approvals: [{ id, action, amount, approvedBy, method, token }] };
   const write = strict(w.db, ['shiftClose', 'waiting']);
   const saved = done(write);
   write.objectStore('shiftClose').add({ shiftId: shift.id, personId: w.personId, close });

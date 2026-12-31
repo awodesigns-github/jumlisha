@@ -13,8 +13,32 @@
  * new sale (swapSlipOf). They take ReturnSlipWords. drawSlip, slipPicture, slipPdf, shareSlip and
  * printSlip take any of the three.
  */
-import { type BaseUnit, type PaymentMethod, type ReturnNew, type Sale, formatShillings } from '@jumlisha/shared';
+import { type BaseUnit, type BusinessDetails, type PaymentMethod, type ReturnNew, type Sale, formatShillings } from '@jumlisha/shared';
+import { businessDetailsOnDevice } from '../offline/business-copy';
 import type { ReturnDraft } from '../offline/return-math';
+
+/** The business details printed at the top (phone, address, TIN) and the bottom (footer) of every slip. */
+export interface SlipBusiness {
+  phone: string | null;
+  address: string | null;
+  taxNumber: string | null;
+  footer: string | null;
+}
+
+/**
+ * The slip functions take the business as GET /api/business gives it, or just its name: then the
+ * other details come from the device's copy (offline/business-copy.ts), so a slip made without
+ * internet has them too.
+ */
+export type SlipBusinessGiven = string | BusinessDetails;
+
+function businessOf(given: SlipBusinessGiven): { name: string; business: SlipBusiness } {
+  const details = typeof given === 'string' ? businessDetailsOnDevice() : given;
+  return {
+    name: typeof given === 'string' ? given : given.name,
+    business: { phone: details?.phone ?? null, address: details?.address ?? null, taxNumber: details?.taxNumber ?? null, footer: details?.slipFooter ?? null },
+  };
+}
 
 export interface SlipLine {
   name: string;
@@ -30,6 +54,8 @@ export interface SlipLine {
 
 export interface SlipData {
   businessName: string;
+  /** Left out by slips made before the business details came. */
+  business?: SlipBusiness;
   /** Shown only when the shop has more than one till; null otherwise. */
   tillNumber: number | null;
   saleNumber: number;
@@ -54,6 +80,7 @@ export interface SlipData {
 export interface ReturnSlipData {
   kind: 'return';
   businessName: string;
+  business?: SlipBusiness;
   /** This till, shown only when the shop has more than one; null otherwise. */
   tillNumber: number | null;
   /** The sale it came from: its till (when the shop has more than one) and number. */
@@ -119,13 +146,16 @@ export interface SlipWords {
   litre: string;
   /** For the date and time, such as "en-TZ" or "sw-TZ". */
   locale: string;
+  /** "TIN {n}". "TIN {n}" when left out: the same in English and Kiswahili. */
+  tin?: string;
 }
 
 /**
  * The slip of a finished sale. `tillCount` is how many tills the shop has (SaleSnapshot.tillCount).
  * `baseUnitOf` tells a weighed line in grams from one in millilitres; grams when not known.
  */
-export function slipOf(sale: Sale, businessName: string, till: { number: number }, tillCount: number, baseUnitOf?: (variantId: string) => BaseUnit | undefined): SlipData {
+export function slipOf(sale: Sale, given: SlipBusinessGiven, till: { number: number }, tillCount: number, baseUnitOf?: (variantId: string) => BaseUnit | undefined): SlipData {
+  const { name: businessName, business } = businessOf(given);
   const lines = sale.lines.map((line): SlipLine => ({
     name: line.nameAtSale,
     quantity: line.quantity,
@@ -139,6 +169,7 @@ export function slipOf(sale: Sale, businessName: string, till: { number: number 
   return {
     ...(credit > 0 ? { credit } : {}),
     businessName,
+    business,
     tillNumber: tillCount > 1 ? till.number : null,
     saleNumber: sale.number,
     saleNumberText: sale.isPractice ? `P${sale.number}` : String(sale.number),
@@ -159,11 +190,13 @@ const fill = (text: string, n: number | string) => text.replace('{n}', String(n)
  * The slip of a finished return: ReturnFinished from finishReturn, or Finished.swap of a swap.
  * `tillCount` is how many tills the shop has; `till` is this one.
  */
-export function returnSlipOf(ret: ReturnNew, draft: ReturnDraft, businessName: string, till: { number: number }, tillCount: number): ReturnSlipData {
+export function returnSlipOf(ret: ReturnNew, draft: ReturnDraft, given: SlipBusinessGiven, till: { number: number }, tillCount: number): ReturnSlipData {
   const many = tillCount > 1;
+  const { name: businessName, business } = businessOf(given);
   return {
     kind: 'return',
     businessName,
+    business,
     tillNumber: many ? till.number : null,
     fromTillNumber: many ? draft.sale.tillNumber : null,
     fromSaleNumber: draft.sale.number,
@@ -182,13 +215,13 @@ export function returnSlipOf(ret: ReturnNew, draft: ReturnDraft, businessName: s
 /** The slip of a finished swap: Finished from finishSale or finishSwap, with its `swap`. */
 export function swapSlipOf(
   finished: { sale: Sale; till: { number: number }; tillCount: number; swap: { ret: ReturnNew; draft: ReturnDraft } },
-  businessName: string,
+  given: SlipBusinessGiven,
   baseUnitOf?: (variantId: string) => BaseUnit | undefined,
 ): SwapSlipData {
-  const sale = slipOf(finished.sale, businessName, finished.till, finished.tillCount, baseUnitOf);
+  const sale = slipOf(finished.sale, given, finished.till, finished.tillCount, baseUnitOf);
   return {
     kind: 'swap',
-    returned: returnSlipOf(finished.swap.ret, finished.swap.draft, businessName, finished.till, finished.tillCount),
+    returned: returnSlipOf(finished.swap.ret, finished.swap.draft, given, finished.till, finished.tillCount),
     sale: { ...sale, credit: finished.sale.credit?.amount ?? 0 },
   };
 }
@@ -226,7 +259,7 @@ type Row =
 function rowsOf(data: SlipData, words: SlipWords): Row[] {
   const rows: Row[] = [];
   if (data.isPractice) rows.push({ kind: 'centre', text: words.practice, size: 26, bold: true }, { kind: 'gap', height: 8 });
-  rows.push({ kind: 'centre', text: data.businessName, size: 30, bold: true });
+  rows.push({ kind: 'centre', text: data.businessName, size: 30, bold: true }, ...detailRows(data.business, words));
   const header = [data.tillNumber !== null ? fill(words.till, data.tillNumber) : null, fill(words.sale, data.saleNumberText)].filter(Boolean).join(' · ');
   rows.push({ kind: 'centre', text: header, size: 22 }, { kind: 'centre', text: timeText(data, words), size: 22 }, { kind: 'rule' });
   for (const line of data.lines) {
@@ -250,14 +283,28 @@ function rowsOf(data: SlipData, words: SlipWords): Row[] {
     rows.push({ kind: 'pair', left: name, right: formatShillings(payment.amount), size: 22 });
   }
   if (data.change > 0) rows.push({ kind: 'pair', left: words.change, right: formatShillings(data.change), size: 24, bold: true });
-  rows.push({ kind: 'rule' }, { kind: 'centre', text: words.notTaxReceipt, size: 24, bold: true });
+  rows.push({ kind: 'rule' }, { kind: 'centre', text: words.notTaxReceipt, size: 24, bold: true }, ...footerRows(data.business));
   return rows;
+}
+
+/** Phone, address and TIN under the business name. */
+function detailRows(business: SlipBusiness | undefined, words: SlipWords): Row[] {
+  if (!business) return [];
+  const rows: Row[] = [];
+  if (business.address) rows.push({ kind: 'centre', text: business.address, size: 20 });
+  if (business.phone) rows.push({ kind: 'centre', text: business.phone, size: 20 });
+  if (business.taxNumber) rows.push({ kind: 'centre', text: fill(words.tin ?? 'TIN {n}', business.taxNumber), size: 20 });
+  return rows;
+}
+
+function footerRows(business: SlipBusiness | undefined): Row[] {
+  return business?.footer ? [{ kind: 'gap', height: 6 }, { kind: 'centre', text: business.footer, size: 20 }] : [];
 }
 
 function returnRowsOf(data: ReturnSlipData, words: ReturnSlipWords, header: boolean): Row[] {
   const rows: Row[] = [];
   if (header) {
-    rows.push({ kind: 'centre', text: data.businessName, size: 30, bold: true });
+    rows.push({ kind: 'centre', text: data.businessName, size: 30, bold: true }, ...detailRows(data.business, words));
     if (data.tillNumber !== null) rows.push({ kind: 'centre', text: fill(words.till, data.tillNumber), size: 22 });
     rows.push({ kind: 'centre', text: timeText(data, words), size: 22 });
   }
@@ -286,7 +333,9 @@ function returnRowsOf(data: ReturnSlipData, words: ReturnSlipWords, header: bool
 function anyRowsOf(data: AnySlip, words: SlipWords | ReturnSlipWords): Row[] {
   if (!('kind' in data) || data.kind === undefined) return rowsOf(data as SlipData, words);
   if (!('returnTitle' in words)) throw new Error('A return slip needs ReturnSlipWords');
-  if (data.kind === 'return') return [...returnRowsOf(data, words, true), { kind: 'rule' }, { kind: 'centre', text: words.notTaxReceipt, size: 24, bold: true }];
+  if (data.kind === 'return') {
+    return [...returnRowsOf(data, words, true), { kind: 'rule' }, { kind: 'centre', text: words.notTaxReceipt, size: 24, bold: true }, ...footerRows(data.business)];
+  }
   // A swap: the new sale's slip, with the return between its header and its lines.
   const sale = rowsOf(data.sale, words);
   const firstRule = sale.findIndex((row) => row.kind === 'rule');
