@@ -14,13 +14,14 @@ import { Sum, SumRow } from '../ui/sum-row';
 import { fill, useText } from '../ui/text';
 import type { Text } from '../ui/text/en';
 import { say } from '../ui/toast';
-import { printSlip, quantityText, shareSlip, slipOf, timeText, type SlipData } from '../devices/slip';
+import { printSlip, quantityText, shareSlip, slipOf, swapSlipOf, timeText, type SlipData } from '../devices/slip';
 import { useScanner } from '../devices/scanner';
 import { addPayment, approvalsNeeded, finishSale, removePayment, SaleStoreError, useSaleStore, type DraftPayment, type Finished, type PaymentProblem, type SaleSnapshot } from '../offline/sale-store';
 import { SignedIn } from './home';
 import { NotAllowed } from './not-allowed';
 import { useProducts } from './products-data';
-import { ApproveSheet, OnlineLabel, slipWordsOf } from './sell-parts';
+import { ReturnSlipView } from './day-parts';
+import { ApproveSheet, OnlineLabel, returnSlipWordsOf, slipWordsOf } from './sell-parts';
 
 /** D1 and D2: /pay, screens 4.1 to 4.5, 4.8 and 4.9. */
 export function PayScreen() {
@@ -32,6 +33,7 @@ function PayGate({ me, current }: { me: Me; current: CurrentBusiness }) {
   const [finished, setFinished] = useState<Finished | null>(null);
   // Finishing empties the open sale before it answers: do not go back to Sell in between.
   const finishing = useRef(false);
+  if (finished?.swap) return <SwapDone current={current} finished={{ ...finished, swap: finished.swap }} />;
   if (finished) return <Done current={current} finished={finished} />;
   if (!sale.ready || sale.businessId !== current.id) return <div className="min-h-dvh bg-background" />;
   if (!sale.till || !sale.shift || !sale.draft || sale.draft.lines.length === 0) {
@@ -188,9 +190,12 @@ function Pay({ sale, onFinishing, onFinished }: { sale: SaleSnapshot; onFinishin
     />
   );
 
+  const swapped = totals.credit > 0 || totals.moneyOut > 0;
   const sums = (
     <Sum>
-      <SumRow label={t.pay.toPay} amount={formatShillings(totals.total)} />
+      <SumRow label={swapped ? t.slip.total : t.pay.toPay} amount={formatShillings(totals.total)} />
+      {swapped && <SumRow label={t.pay.credit} amount={`−${formatShillings(totals.credit + totals.moneyOut)}`} />}
+      {totals.moneyOut > 0 && <SumRow label={t.pay.giveBack} amount={formatShillings(totals.moneyOut)} result />}
       {draft.payments.length > 0 && <SumRow label={t.pay.paidSoFar} amount={formatShillings(totals.paid)} />}
       {left > 0 && cashIn && givenAmount !== null && <SumRow label={t.pay.given} amount={formatShillings(givenAmount)} />}
       {left > 0 && !(cashIn && givenAmount !== null && givenAmount >= left) ? (
@@ -252,7 +257,7 @@ function Pay({ sale, onFinishing, onFinished }: { sale: SaleSnapshot; onFinishin
         {problem && <Notice tone="problem" title={problem} />}
         {needs.map((action) => (
           <Button key={action} variant="secondary" wide onClick={() => setSheet({ approve: action })}>
-            {action === 'reference_used_before' ? t.pay.askManagerRef : t.pay.askManagerDiscount}
+            {action === 'reference_used_before' ? t.pay.askManagerRef : action === 'refund' ? t.pay.askManagerRefund : t.pay.askManagerDiscount}
           </Button>
         ))}
         {used && (
@@ -284,7 +289,7 @@ function Pay({ sale, onFinishing, onFinished }: { sale: SaleSnapshot; onFinishin
         </header>
         {draft.isPractice && <Notice tone="attention" title={t.sell.practiceTitle} detail={t.sell.practiceDetail} />}
         <div className="flex flex-col">
-          <p className="type-body text-muted-foreground">{left < totals.total ? t.pay.leftToPay : t.pay.toPay}</p>
+          <p className="type-body text-muted-foreground">{totals.paid > 0 ? t.pay.leftToPay : swapped ? t.pay.swapDue : t.pay.toPay}</p>
           <p className="type-total break-words text-foreground">TSh {formatShillings(left)}</p>
         </div>
         {wide ? (
@@ -520,6 +525,67 @@ function Done({ current, finished }: { current: CurrentBusiness; finished: Finis
         </aside>
       )}
       <div className="flex flex-col gap-12 bg-card px-16 pt-12 pb-24 lg:hidden [&>*]:w-full">{actions}</div>
+    </div>
+  );
+}
+
+/** A swap is finished: what the customer gets back, or that it is paid, and one slip with the return above the new sale. */
+function SwapDone({ current, finished }: { current: CurrentBusiness; finished: Finished & { swap: NonNullable<Finished['swap']> } }) {
+  const { t, language } = useText();
+  const navigate = useNavigate();
+  const { products } = useProducts();
+  const words = returnSlipWordsOf(t, language);
+  const units = useMemo(() => {
+    const map = new Map<string, BaseUnit>();
+    for (const product of products ?? []) for (const variant of product.variants) map.set(variant.id, product.baseUnit);
+    return map;
+  }, [products]);
+  const slip = useMemo(() => swapSlipOf(finished, current.name, (id) => units.get(id)), [finished, current.name, units]);
+  const back = finished.swap.ret.refunds.reduce((a, b) => a + b.amount, 0);
+  useEffect(() => {
+    void printSlip(slip, words);
+  }, []);
+  useScanner((code) => void navigate('/sell', { state: { scan: code } }));
+  const send = async (format: 'png' | 'pdf') => {
+    try {
+      const outcome = await shareSlip(slip, words, format);
+      if (outcome === 'shared') say(t.done.shared);
+      if (outcome === 'downloaded') say(t.done.downloaded);
+    } catch {
+      say(t.done.shareFailed);
+    }
+  };
+  const amount = back > 0 ? back : finished.sale.change > 0 ? finished.sale.change : finished.sale.total - (finished.sale.credit?.amount ?? 0);
+  return (
+    <div className="flex min-h-dvh flex-col bg-background lg:h-dvh lg:flex-row">
+      <PatternBand size="slim" className="lg:hidden" />
+      <main className="flex flex-1 flex-col justify-center gap-24 p-16 lg:px-64">
+        <div className="flex flex-col items-start gap-12">
+          <Badge tone="paid">{t.done.swapDone}</Badge>
+          <h1 className="type-section text-foreground">{back > 0 ? t.done.giveBack : finished.sale.change > 0 ? t.done.giveChange : t.done.paidInFull}</h1>
+          <p className="type-total break-words text-foreground">TSh {formatShillings(amount)}</p>
+          <p className="type-body text-muted-foreground">{t.done.nextHint}</p>
+        </div>
+        <div className="flex flex-col gap-12 md:flex-row md:flex-wrap">
+          <Button variant="secondary" onClick={() => void send('png')}>
+            <Send size={20} aria-hidden />
+            {t.done.send}
+          </Button>
+          <Button variant="secondary" onClick={() => void send('pdf')}>
+            <Printer size={20} aria-hidden />
+            {t.done.sendPdf}
+          </Button>
+          <Button variant="primary" onClick={() => void navigate('/sell')}>
+            {t.done.next}
+          </Button>
+        </div>
+        <div className="lg:hidden">
+          <ReturnSlipView slip={slip} />
+        </div>
+      </main>
+      <aside className="hidden w-1/2 max-w-[640px] shrink-0 items-center justify-center overflow-y-auto bg-muted p-40 lg:flex">
+        <ReturnSlipView slip={slip} />
+      </aside>
     </div>
   );
 }

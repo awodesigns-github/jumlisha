@@ -11,7 +11,14 @@ export function shellOf(me: Me, current: CurrentBusiness) {
     canSell: can(current.roles, 'sell'),
     canSeeStock: can(current.roles, 'see_stock'),
     canCheckShelves: can(current.roles, 'check_shelves'),
+    canSeeDay: maySeeDay(current.roles),
+    canCloseDay: can(current.roles, 'run_own_shift'),
   };
+}
+
+/** A5: Today and Sales are for the owner and managers, as the server checks (reports.controller.ts). */
+export function maySeeDay(roles: readonly Role[]): boolean {
+  return roles.includes('owner') || roles.includes('manager');
 }
 export type Shell = ReturnType<typeof shellOf>;
 

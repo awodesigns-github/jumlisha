@@ -1,5 +1,5 @@
 import { can, formatShillings, percentOf, readBarcode, type ApprovalAction, type Category, type CurrentBusiness, type Me, type Product } from '@jumlisha/shared';
-import { Home, Lock, LogOut, Menu, Package, Pause, Settings, Tag, Trash2, Inbox } from 'lucide-react';
+import { Home, Lock, LogOut, Menu, Package, Pause, RotateCcw, Settings, Tag, Trash2, Inbox, Wallet } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router';
 import { VirtuosoGrid } from 'react-virtuoso';
@@ -19,10 +19,12 @@ import { say } from '../ui/toast';
 import { useScanner } from '../devices/scanner';
 import { findOnDevice } from '../offline/products-copy';
 import {
-  addItem, approvalsNeeded, parkSale, removeLine, resumeParked, setLineDiscount, setQuantity, setSaleDiscount, startSale, useSaleStore,
+  addItem, approvalsNeeded, cancelSwap, parkSale, removeLine, resumeParked, setLineDiscount, setQuantity, setSaleDiscount, startSale, useSaleStore,
   type Draft, type ItemToAdd, type SaleSnapshot, type Totals,
 } from '../offline/sale-store';
 import { checkStorage } from '../offline/storage';
+import { returnTotalOf } from '../offline/day-store';
+import { CashSheet } from './close';
 import { SignedIn } from './home';
 import { NotAllowed } from './not-allowed';
 import { optionText, shellOf } from './product-parts';
@@ -56,6 +58,7 @@ type Open =
   | { kind: 'sum' }
   | { kind: 'menu' }
   | { kind: 'device' }
+  | { kind: 'cash' }
   | null;
 
 type Found = { kind: 'not_found'; code: string } | { kind: 'invalid' } | { kind: 'problem'; problem: ScanProblemKind } | null;
@@ -207,7 +210,7 @@ function Sell({ me, current, sale }: { me: Me; current: CurrentBusiness; sale: S
       onPark={() => setOpen({ kind: 'park' })}
       onDiscount={() => setOpen({ kind: 'discount', lineId: null })}
       onPay={pay}
-      canPark={draft.lines.length > 0 || sale.parked.length > 0}
+      canPark={!draft.swap && (draft.lines.length > 0 || sale.parked.length > 0)}
     />
   );
 
@@ -235,6 +238,26 @@ function Sell({ me, current, sale }: { me: Me; current: CurrentBusiness; sale: S
               {t.sell.practiceDetail}{' '}
               <TextButton className="type-small inline" onClick={() => startSale()}>
                 {t.sell.practiceEnd}
+              </TextButton>
+            </>
+          }
+        />
+      )}
+      {draft.swap && (
+        <Notice
+          tone="attention"
+          title={fill(t.sell.swapTitle, { sale: fill(t.slip.sale, { n: draft.swap.sale.number }) })}
+          detail={
+            <>
+              {fill(t.sell.swapDetail, { amount: formatShillings(returnTotalOf(draft.swap)) })}{' '}
+              <TextButton
+                className="type-small inline"
+                onClick={() => {
+                  cancelSwap();
+                  say(t.sell.swapCancelled);
+                }}
+              >
+                {t.sell.swapCancel}
               </TextButton>
             </>
           }
@@ -370,7 +393,7 @@ function Sell({ me, current, sale }: { me: Me; current: CurrentBusiness; sale: S
         <div className="dark -mx-16 flex shrink-0 items-center gap-12 rounded-t-round bg-panel px-16 py-12 text-foreground lg:hidden">
           <button type="button" className="flex min-w-0 flex-1 flex-col items-start text-left" onClick={() => setOpen({ kind: 'sum' })}>
             <span className="type-small text-muted-foreground">{draft.lines.length ? itemsText(t, itemCount(draft)) : t.sell.emptyTitle}</span>
-            <span className="type-amount-large">{formatShillings(totals?.total ?? 0)}</span>
+            <span className="type-amount-large">{formatShillings(totals?.due ?? 0)}</span>
           </button>
           <Button variant="primary" className="h-control-large px-40" disabled={draft.lines.length === 0} onClick={pay}>
             {t.sell.pay}
@@ -456,7 +479,14 @@ function Sell({ me, current, sale }: { me: Me; current: CurrentBusiness; sale: S
               onClick={() => setOpen({ kind: 'device' })}
             />
           )}
-          <CardRow icon={<Settings size={24} aria-hidden />} title={t.settings.title} detail={t.settings.homeDetail} end={<RowArrow />} onClick={() => void navigate('/settings')} />
+          {can(current.roles, 'start_return') && (
+            <CardRow icon={<RotateCcw size={24} aria-hidden />} title={t.sell.returnRow} detail={t.home.returnDetail} end={<RowArrow />} onClick={() => void navigate('/returns/new')} />
+          )}
+          {!sale.shiftCounted && (
+            <CardRow icon={<Wallet size={24} aria-hidden />} title={t.sell.cashRow} end={<RowArrow />} onClick={() => setOpen({ kind: 'cash' })} />
+          )}
+          <CardRow icon={<Lock size={24} aria-hidden />} title={t.sell.closeRow} detail={t.home.closeDetail} end={<RowArrow />} onClick={() => void navigate('/shift/close')} />
+          <CardRow icon={<Settings size={24} aria-hidden />} title={t.nav.more} detail={t.home.moreDetail} end={<RowArrow />} onClick={() => void navigate('/more')} />
           <CardRow icon={<Home size={24} aria-hidden />} title={t.common.home} end={<RowArrow />} onClick={() => void navigate('/')} />
           <CardRow
             icon={<Lock size={24} aria-hidden />}
@@ -480,6 +510,7 @@ function Sell({ me, current, sale }: { me: Me; current: CurrentBusiness; sale: S
         </CardList>
       </Sheet>
       <DeviceSalesSheet open={open?.kind === 'device'} waiting={sale.waiting} onClose={() => setOpen(null)} />
+      <CashSheet open={open?.kind === 'cash'} tillNumber={sale.till?.number ?? 1} onClose={() => setOpen(null)} />
     </div>
   );
 }
@@ -582,7 +613,17 @@ function SumPanel({ t, draft, totals, openLine, setOpenLine, baseUnitOf, checkSh
                     <SumRow label={t.slip.discount} amount={`−${formatShillings(totals.saleDiscount)}`} />
                   </>
                 )}
-                <SumRow label={t.slip.total} amount={formatShillings(totals?.total ?? 0)} result />
+                <SumRow label={t.slip.total} amount={formatShillings(totals?.total ?? 0)} result={!totals?.credit && !totals?.moneyOut} />
+                {totals && (totals.credit > 0 || totals.moneyOut > 0) && (
+                  <>
+                    <SumRow label={t.pay.credit} amount={`−${formatShillings(totals.credit + totals.moneyOut)}`} />
+                    {totals.moneyOut > 0 ? (
+                      <SumRow label={t.pay.giveBack} amount={formatShillings(totals.moneyOut)} result />
+                    ) : (
+                      <SumRow label={t.pay.swapDue} amount={formatShillings(totals.due)} result />
+                    )}
+                  </>
+                )}
               </Sum>
             </div>
           </>
@@ -599,7 +640,7 @@ function SumPanel({ t, draft, totals, openLine, setOpenLine, baseUnitOf, checkSh
             {t.sell.discount}
           </Button>
         </div>
-        <PayButton label={t.sell.pay} amount={`TSh ${formatShillings(totals?.total ?? 0)}`} disabled={draft.lines.length === 0} onClick={onPay} />
+        <PayButton label={t.sell.pay} amount={`TSh ${formatShillings(totals?.due ?? 0)}`} disabled={draft.lines.length === 0} onClick={onPay} />
       </div>
     </div>
   );

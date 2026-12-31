@@ -1,4 +1,4 @@
-import { ArrowLeft, ChevronRight, Package, ScanBarcode, Store, Users } from 'lucide-react';
+import { ArrowLeft, Banknote, ChartNoAxesColumn, ChevronRight, Lock, Package, ScanBarcode, Settings, Store, Users } from 'lucide-react';
 import type { FormEvent, ReactNode } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router';
 import { LogoMark, LogoMobile, Logo, PanelLogo, PatternBand } from './brand';
@@ -83,6 +83,10 @@ interface AppScreenProps {
   canSell?: boolean;
   canSeeStock?: boolean;
   canCheckShelves?: boolean;
+  canSeeDay?: boolean;
+  canCloseDay?: boolean;
+  /** The phone bottom bar (9.1): on the main screens of the owner and managers. */
+  bar?: boolean;
 }
 
 interface RailProps {
@@ -93,17 +97,23 @@ interface RailProps {
   canSeeStock?: boolean;
   /** A helper, who sees the shelf check but not stock. */
   canCheckShelves?: boolean;
+  /** Today and Sales: the owner and managers (A5). */
+  canSeeDay?: boolean;
+  /** Close day: whoever runs a till (D4). */
+  canCloseDay?: boolean;
 }
 
 /** The side rail of a laptop and a tablet. People see only the areas they may use. */
-export function Rail({ initials, canSeePeople, canSell, canSeeStock, canCheckShelves }: RailProps) {
+export function Rail({ initials, canSeePeople, canSell, canSeeStock, canCheckShelves, canSeeDay, canCloseDay }: RailProps) {
   const { t } = useText();
   return (
     <nav aria-label={t.common.appName} className="hidden w-[96px] shrink-0 flex-col items-center gap-16 border-r border-border bg-card py-16 lg:flex">
       <NavLink to="/" aria-label={t.common.home}>
         <LogoMark />
       </NavLink>
-      {canSell && <RailItem to="/sell" label={t.common.sell} icon={<Store size={24} aria-hidden />} also={['/pay']} />}
+      {canSell && <RailItem to="/sell" label={t.common.sell} icon={<Store size={24} aria-hidden />} also={['/pay', '/returns']} />}
+      {canSeeDay && <RailItem to="/today" label={t.nav.today} icon={<ChartNoAxesColumn size={24} aria-hidden />} />}
+      {canSeeDay && <RailItem to="/sales" label={t.nav.sales} icon={<Banknote size={24} aria-hidden />} />}
       {/* As on "Stock on a laptop": Stock holds products, deliveries, counts and bringing a shop in. */}
       {canSeeStock ? (
         <RailItem
@@ -118,22 +128,32 @@ export function Rail({ initials, canSeePeople, canSell, canSeeStock, canCheckShe
           <RailItem to="/products" label={t.common.products} icon={<Package size={24} aria-hidden />} also={['/categories']} />
         </>
       )}
+      {canCloseDay && <RailItem to="/shift/close" label={t.nav.closeDay} icon={<Lock size={24} aria-hidden />} />}
       {canSeePeople && <RailItem to="/people" label={t.common.people} icon={<Users size={24} aria-hidden />} also={['/roles']} />}
-      <NavLink to="/settings" className="mt-auto flex flex-col items-center gap-2">
+      <NavLink to="/more" className="mt-auto flex flex-col items-center gap-2">
         <span className="shape type-label-small flex size-40 items-center justify-center bg-muted text-foreground">{initials}</span>
-        <span className="sr-only">{t.settings.title}</span>
+        <span className="sr-only">{t.nav.more}</span>
       </NavLink>
     </nav>
   );
 }
 
 /** Signed-in screens: a band and a title on a phone, a side rail on a laptop. */
-export function AppScreen({ title, back, aside, children, actions, panel, initials, canSeePeople, canSell, canSeeStock, canCheckShelves }: AppScreenProps) {
+export function AppScreen({ title, back, aside, children, actions, panel, initials, canSeePeople, canSell, canSeeStock, canCheckShelves, canSeeDay, canCloseDay, bar }: AppScreenProps) {
   const { t } = useText();
   const navigate = useNavigate();
+  const showBar = Boolean(bar && canSeeDay);
   return (
     <div className="flex min-h-dvh bg-background">
-      <Rail initials={initials} canSeePeople={canSeePeople} canSell={canSell} canSeeStock={canSeeStock} canCheckShelves={canCheckShelves} />
+      <Rail
+        initials={initials}
+        canSeePeople={canSeePeople}
+        canSell={canSell}
+        canSeeStock={canSeeStock}
+        canCheckShelves={canCheckShelves}
+        canSeeDay={canSeeDay}
+        canCloseDay={canCloseDay}
+      />
       <div className="flex min-w-0 flex-1 flex-col">
         <PatternBand size="slim" className="lg:hidden" />
         <main className="flex flex-1 flex-col lg:flex-row">
@@ -155,8 +175,41 @@ export function AppScreen({ title, back, aside, children, actions, panel, initia
           </div>
           {panel && <aside className="hidden w-[378px] shrink-0 flex-col bg-card lg:flex">{panel}</aside>}
         </main>
+        {showBar && <BottomBar canSeeStock={Boolean(canSeeStock)} />}
       </div>
     </div>
+  );
+}
+
+/** The phone bottom bar of 9.1 to 9.5: Today, Sales, Stock and More. Laptops and tablets have the rail. */
+export function BottomBar({ canSeeStock }: { canSeeStock: boolean }) {
+  const { t } = useText();
+  return (
+    <nav aria-label={t.common.appName} className="sticky bottom-0 z-30 flex border-t border-border bg-card px-8 pt-8 pb-12 lg:hidden">
+      <BarItem to="/today" label={t.nav.today} icon={<ChartNoAxesColumn size={24} aria-hidden />} />
+      <BarItem to="/sales" label={t.nav.sales} icon={<Banknote size={24} aria-hidden />} />
+      {canSeeStock && (
+        <BarItem to="/stock" label={t.common.stock} icon={<Package size={24} aria-hidden />} also={['/products', '/categories', '/deliveries', '/counts', '/import', '/shelf-check', '/switch']} />
+      )}
+      <BarItem to="/more" label={t.nav.more} icon={<Settings size={24} aria-hidden />} also={['/settings', '/people', '/roles']} />
+    </nav>
+  );
+}
+
+function BarItem({ to, label, icon, also = [] }: { to: string; label: string; icon: ReactNode; also?: readonly string[] }) {
+  const { pathname } = useLocation();
+  return (
+    <NavLink to={to} className="flex min-w-0 flex-1 flex-col items-center gap-4">
+      {({ isActive }) => {
+        const on = isActive || also.some((start) => pathname.startsWith(start));
+        return (
+          <>
+            <span className={cn('shape flex h-32 w-48 items-center justify-center', on ? 'bg-primary text-primary-foreground' : 'text-foreground')}>{icon}</span>
+            <span className={cn('type-label-small break-words text-center', on ? 'text-foreground' : 'text-muted-foreground')}>{label}</span>
+          </>
+        );
+      }}
+    </NavLink>
   );
 }
 

@@ -6,6 +6,11 @@ import type {
   ApiError,
   BarcodeFound,
   BarcodeNew,
+  BusinessDetails,
+  DeviceRow,
+  SaleDetail,
+  SalesPage,
+  Today,
   Category,
   CategoryChange,
   CategoryNew,
@@ -167,6 +172,21 @@ export const api = {
   decidePrice: (id: string, body: PriceDecision) => call<void>('POST', `/price-suggestions/${token(id)}`, body),
   switchList: () => call<SwitchList>('GET', '/switch'),
   startSelling: () => call<void>('POST', '/switch/start'),
+  // A5. Returns, cash and closing go through the device (offline/day-store.ts), never from here.
+  today: (date?: string) => call<Today>('GET', date ? `/today?date=${token(date)}` : '/today'),
+  sales: (query: { from?: string; to?: string; tillId?: string; cursor?: string }) => {
+    const params = new URLSearchParams(Object.entries(query).filter((entry): entry is [string, string] => Boolean(entry[1])));
+    const text = params.toString();
+    return call<SalesPage>('GET', text ? `/sales?${text}` : '/sales');
+  },
+  sale: (id: string) => call<SaleDetail>('GET', `/sales/${token(id)}`),
+  // A6
+  business: () => call<BusinessDetails>('GET', '/business'),
+  changeBusiness: (body: BusinessDetails) => call<void>('PUT', '/business', body),
+  devices: () => call<DeviceRow[]>('GET', '/devices'),
+  removeDevice: (id: string) => call<void>('DELETE', `/devices/${token(id)}`),
+  /** Everything as CSV files in one zip, for a plain download link. Owner only; the server records it. */
+  everythingAddress: '/api/export.zip',
 };
 
 /** The device id, made once and kept in this browser. */

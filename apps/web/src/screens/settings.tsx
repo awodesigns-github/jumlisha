@@ -14,7 +14,7 @@ import { shellOf } from './product-parts';
 
 /**
  * C3: /settings, screens 1.36 to 1.38 and 1.43. The person's own settings, for every role.
- * "How it looks" (10.1) joins this screen in phase 5; for now it holds signing out everywhere.
+ * It holds signing out everywhere; "How it looks" (10.1) is on /more/look, reached from More.
  */
 export function SettingsScreen() {
   return <SignedIn>{(me, current) => <Settings me={me} current={current} />}</SignedIn>;
@@ -38,7 +38,7 @@ function Settings({ me, current }: { me: Me; current: CurrentBusiness }) {
     });
 
   return (
-    <AppScreen title={t.settings.title} back="/" {...shellOf(me, current)}>
+    <AppScreen title={t.settings.title} back="/more" {...shellOf(me, current)}>
       <div className="flex w-full flex-col gap-16 lg:max-w-[480px]">
         <SectionTitle>{t.settings.signIn}</SectionTitle>
         <CardList>

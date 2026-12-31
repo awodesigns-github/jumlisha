@@ -3,6 +3,7 @@ import { TextProvider } from '../ui/text';
 import { Toaster } from '../ui/toast';
 import { BarcodeScreen } from './barcode';
 import { CategoriesScreen } from './categories';
+import { CloseScreen } from './close';
 import { CountScreen } from './count';
 import { DeliveryScreen } from './delivery';
 import { ForgotScreen } from './forgot';
@@ -10,12 +11,14 @@ import { HomeScreen } from './home';
 import { ImportScreen } from './import';
 import { InviteScreen } from './invite';
 import { LockedScreen } from './locked';
+import { BusinessScreen, DevicesScreen, DownloadScreen, LookScreen, MoreScreen } from './more';
 import { PricesScreen, SwitchScreen } from './onboarding';
 import { PeopleScreen } from './people';
 import { PayScreen } from './pay';
 import { NewProductScreen } from './product-new';
 import { ProductScreen, ProductsScreen } from './products';
 import { RegisterScreen, SetupScreen } from './register';
+import { ReturnsScreen } from './returns';
 import { RolesScreen } from './roles';
 import { SellScreen } from './sell';
 import { SessionProvider } from './session';
@@ -23,6 +26,7 @@ import { SettingsScreen } from './settings';
 import { ShelfCheckScreen } from './shelf-check';
 import { SignInScreen } from './sign-in';
 import { StockScreen } from './stock';
+import { SaleDetailScreen, SalesScreen, TodayScreen } from './today';
 
 function Root() {
   return (
@@ -63,6 +67,16 @@ const router = createBrowserRouter(
         { path: '/shelf-check', element: <ShelfCheckScreen /> },
         { path: '/shelf-check/prices', element: <PricesScreen /> },
         { path: '/switch', element: <SwitchScreen /> },
+        { path: '/returns/new', element: <ReturnsScreen /> },
+        { path: '/shift/close', element: <CloseScreen /> },
+        { path: '/today', element: <TodayScreen /> },
+        { path: '/sales', element: <SalesScreen /> },
+        { path: '/sales/:id', element: <SaleDetailScreen /> },
+        { path: '/more', element: <MoreScreen /> },
+        { path: '/more/business', element: <BusinessScreen /> },
+        { path: '/more/devices', element: <DevicesScreen /> },
+        { path: '/more/download', element: <DownloadScreen /> },
+        { path: '/more/look', element: <LookScreen /> },
         { path: '*', element: <HomeScreen /> },
       ],
     },
