@@ -22,7 +22,7 @@ beforeAll(async () => {
   expect((await send(at, first)).status).toBe(200);
   // A second sale with the same reference and an approval, so every table has a row.
   sale = makeSale(at, { lines: [{ product }], saleDiscount: 500, payments: [{ method: 'cash', amount: 20_000 }, { method: 'mobile_money', amount: 15_000, reference }] });
-  sale.approvals = [await approve(at, sale.id, 'reference_used_before', owner)];
+  sale.approvals = [await approve(at, sale.id, 'reference_used_before', owner, 15_000)];
   expect((await send(at, sale)).status).toBe(200);
   parkedId = randomUUID();
   expect((await owner.client.post('/parked-sales', { id: parkedId, tillId: at.till.till.id, name: 'Mama Test', lines: sale.lines, deviceTime: new Date().toISOString() })).status).toBe(204);

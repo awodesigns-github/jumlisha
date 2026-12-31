@@ -23,17 +23,32 @@ export async function removeMade(admin: pg.Pool, made: Made): Promise<void> {
     // Phase 4: stock and bringing in a shop. Before stock_movement, variant, unit, category and person.
     ['delete from price_suggestion where business_id = any($1) or suggested_by = any($2)', [businesses, people]],
     ['delete from shelf_check where business_id = any($1) or checked_by = any($2)', [businesses, people]],
+    // Phase 5, from Figma: reasons for count differences, and attention items marked as seen.
+    ['delete from count_reason where business_id = any($1) or given_by = any($2)', [businesses, people]],
+    ['delete from attention_seen where business_id = any($1) or seen_by = any($2)', [businesses, people]],
     ['delete from count_line where business_id = any($1) or created_by = any($2)', [businesses, people]],
     ['delete from stock_count where business_id = any($1) or opened_by = any($2)', [businesses, people]],
     ['delete from delivery_line where business_id = any($1)', [businesses]],
     ['delete from delivery where business_id = any($1) or created_by = any($2)', [businesses, people]],
     ['delete from import_row where business_id = any($1)', [businesses]],
     ['delete from import_batch where business_id = any($1) or created_by = any($2)', [businesses, people]],
+    // Phase 5: money control. Return lines point at sale lines, so they go first.
+    ['delete from return_refund where business_id = any($1)', [businesses]],
+    ['delete from return_line where business_id = any($1)', [businesses]],
+    ['delete from cash_movement where business_id = any($1) or person_id = any($2)', [businesses, people]],
+    ['delete from shift_close where business_id = any($1) or closed_by = any($2)', [businesses, people]],
+    ['delete from shift_count where business_id = any($1) or counted_by = any($2)', [businesses, people]],
     ['delete from stock_movement where business_id = any($1)', [businesses]],
     ['delete from payment where business_id = any($1)', [businesses]],
     ['delete from sale_line where business_id = any($1)', [businesses]],
     ['delete from approval where business_id = any($1) or asked_by = any($2) or approved_by = any($2)', [businesses, people]],
-    ['delete from sale where business_id = any($1) or person_id = any($2)', [businesses, people]],
+    // A swap is circular: its sale points at the return (credit_return_id), and the return at the
+    // first sale. Both go in one statement, as foreign keys are checked at its end.
+    [
+      `with gone_return as (delete from sale_return where business_id = any($1) or person_id = any($2))
+       delete from sale where business_id = any($1) or person_id = any($2)`,
+      [businesses, people],
+    ],
     ['delete from parked_sale where business_id = any($1) or parked_by = any($2)', [businesses, people]],
     ['delete from shift where business_id = any($1) or opened_by = any($2)', [businesses, people]],
     ['delete from session where person_id = any($2) or business_id = any($1)', [businesses, people]],

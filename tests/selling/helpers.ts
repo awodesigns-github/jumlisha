@@ -1,5 +1,5 @@
-import { createHmac, randomBytes, randomUUID } from 'node:crypto';
-import type { Approval, ApprovalAction, ApprovalToken, DeviceKey, Me, PaymentMethod, Product, Sale, SaleLine, SignInResult, Till } from '@jumlisha/shared';
+import { createDecipheriv, createHmac, pbkdf2Sync, randomBytes, randomUUID } from 'node:crypto';
+import type { Approval, ApprovalAction, ApprovalToken, DeviceKey, Me, PaymentMethod, Product, Sale, SaleLine, SealedDeviceKey, SignInResult, Till } from '@jumlisha/shared';
 import { shareDiscount } from '@jumlisha/shared';
 import { expect } from 'vitest';
 import { type Answer, Client, type Person, admin, lastCode, signIn } from '../products/helpers.js';
@@ -164,13 +164,20 @@ export function expectRefusedSale(answer: Answer<unknown>, status: number, code:
   expect({ status: answer.status, body: answer.body }).toEqual({ status, body: { code, reason } });
 }
 
-/** Online approval: the approver signs on the till, for one action on one sale. */
-export async function approve(at: Seat, saleId: string, action: ApprovalAction, approver: Person): Promise<Approval> {
-  const answer = await at.client.post<ApprovalToken>('/approvals', { action, saleId, login: approver.email, password: approver.password });
+/**
+ * Online approval: the approver signs on the till, for one action on one sale, return or shift, and
+ * one amount (sales.ts ApprovalAsk): the sale's discount, the payment whose reference was used
+ * before, the money going out, or counted − expected.
+ */
+export async function approve(at: Seat, saleId: string, action: ApprovalAction, approver: Person, amount: number): Promise<Approval> {
+  const answer = await at.client.post<ApprovalToken>('/approvals', { action, saleId, amount, login: approver.email, password: approver.password });
   expect(answer.status, JSON.stringify(answer.body)).toBe(200);
   expect(answer.body.approvedBy).toBe(approver.me.person.id);
-  return { id: answer.body.approvalId, action, approvedBy: answer.body.approvedBy, method: 'online', token: answer.body.token };
+  return { id: answer.body.approvalId, action, amount, approvedBy: answer.body.approvedBy, method: 'online', token: answer.body.token };
 }
+
+/** The whole discount of a sale as the server works it out: subtotal less total, so every line's discount. */
+export const discountOf = (sale: Sale): number => sale.lines.reduce((sum, one) => sum + one.discount, 0);
 
 /** Adds stock with the admin user, as a delivery would in a later phase. */
 export async function addStock(businessId: string, product: Product, quantity: number, variantIndex = 0): Promise<void> {
@@ -215,15 +222,29 @@ export const forgedKey = (personId: string, deviceId: string): DeviceKey => ({ p
 
 /**
  * An offline approval as the device signs it (packages/shared/src/sales.ts): hex HMAC-SHA256 with
- * the approver's device key over `${id}|${saleId}|${action}|${approvedBy}|${deviceId}`. Written
- * here from the contract, not taken from the app.
+ * the approver's device key over `${id}|${saleId}|${action}|${approvedBy}|${deviceId}|${amount}`.
+ * Written here from the contract, not taken from the app.
  */
 export function offlineApproval(
-  key: DeviceKey, saleId: string, action: ApprovalAction,
+  key: DeviceKey, saleId: string, action: ApprovalAction, amount: number,
   { id = randomUUID(), approvedBy = key.personId, deviceId = key.deviceId }: { id?: string; approvedBy?: string; deviceId?: string } = {},
 ): Approval {
-  const token = createHmac('sha256', Buffer.from(key.key, 'base64url')).update([id, saleId, action, approvedBy, deviceId].join('|')).digest('hex');
-  return { id, action, approvedBy, method: 'offline', token };
+  const token = createHmac('sha256', Buffer.from(key.key, 'base64url')).update([id, saleId, action, approvedBy, deviceId, String(amount)].join('|')).digest('hex');
+  return { id, action, amount, approvedBy, method: 'offline', token };
+}
+
+/**
+ * Opens a sealed key as the device does (sales.ts SealedDeviceKey): PBKDF2-SHA-256 of the password,
+ * 600,000 rounds, to AES-256-GCM; data is the ciphertext and then the 16 byte tag. Throws when the
+ * password is not the one it was sealed under.
+ */
+export function openSealed(sealed: SealedDeviceKey, password: string): DeviceKey {
+  const aes = pbkdf2Sync(Buffer.from(password, 'utf8'), Buffer.from(sealed.salt, 'base64url'), 600_000, 32, 'sha256');
+  const data = Buffer.from(sealed.data, 'base64url');
+  const decipher = createDecipheriv('aes-256-gcm', aes, Buffer.from(sealed.iv, 'base64url'));
+  decipher.setAuthTag(data.subarray(data.length - 16));
+  const key = Buffer.concat([decipher.update(data.subarray(0, data.length - 16)), decipher.final()]);
+  return { personId: sealed.personId, deviceId: sealed.deviceId, key: key.toString('base64url') };
 }
 
 export type { Sale, SignInResult };

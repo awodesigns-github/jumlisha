@@ -19,6 +19,7 @@
     "test:products": "vitest run --config tests/products/vitest.config.ts",
     "test:selling": "vitest run --config tests/selling/vitest.config.ts",
     "test:stock": "vitest run --config tests/stock/vitest.config.ts",
+    "test:day": "vitest run --config tests/day/vitest.config.ts",
     "db:up": "docker compose up -d --wait",
     "db:down": "docker compose down",
     "db:migrate": "node --env-file-if-exists=.env scripts/migrate.mjs",
