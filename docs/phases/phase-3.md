@@ -46,3 +46,10 @@ Every remaining Stage 1 test in `tests.md` passes, including the offline trial a
 - `cost_at_sale` is the variant's cost per piece, kilogram or litre.
 - A retired variant's barcode stops finding it but stays taken. A changed unit size needs the right to change prices.
 - Production needs `APPROVAL_SECRET` (at least 32 characters) or the server refuses to start.
+
+## Found while building the screens
+
+- **Practice sales take the till's real slip numbers**, so the real numbers have a gap. To change with the next round on the device and the server: practice sales get their own numbers.
+- **A discount reason and the mobile money provider** are drawn in Figma (3.7, 4.2) but have no field in the sale. Left out until Joseph decides.
+- **Bank** has no tile in Figma; it was added because the rules list it. Split payment is a dialog or drawer, as `flows.md` says, not inside the page as Figma 4.4 draws it.
+- **Till setup** has no Figma frame.
