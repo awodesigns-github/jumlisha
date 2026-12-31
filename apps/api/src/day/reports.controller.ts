@@ -1,18 +1,22 @@
-import { Controller, Get, Inject, Param, Query } from '@nestjs/common';
+import { Controller, Get, HttpCode, Inject, Param, Post, Query } from '@nestjs/common';
 import {
-  type AttentionItem, type PaymentMethod, type SaleDetail, type SaleRow, type SalesPage, type Today, can,
+  type AttentionItem, type MobileMoneyProvider, type PaymentMethod, type SaleDetail, type SaleRow, type SalesPage, type Today, can,
 } from '@jumlisha/shared';
 import type pg from 'pg';
 import { Database } from '../database.js';
 import { fail } from '../common/errors.js';
 import * as check from '../common/validate.js';
-import { type Auth, Session, inBusiness } from '../auth/session.js';
+import { Address, type Auth, Session, inBusiness } from '../auth/session.js';
+import { audit } from '../people/me.js';
 import { optional } from '../products/products.js';
 import { expectedCash } from './cash.js';
 import { salesForReturn } from './returns.controller.js';
 import { saleWindow, shopDay } from './time.js';
 
 const PAGE = 50;
+const ATTENTION_KINDS: readonly AttentionItem['kind'][] = [
+  'offline_approval', 'own_refund', 'role_removed_sale', 'closing_difference', 'count_difference', 'reference_used_before',
+];
 const LIST_DAYS = 7;
 
 /** Today and Sales are for the owner and managers. With one branch, a manager sees the whole shop. */
@@ -45,8 +49,10 @@ export class ReportsController {
 
   /** A5: the shop's day, by the time on each record. Profit only for those who may see it. */
   @Get('today')
-  async today(@Query('date') date: unknown, @Session() session: Auth): Promise<Today> {
+  async today(@Query('date') date: unknown, @Query('includeSeen') includeSeen: unknown, @Session() session: Auth): Promise<Today> {
     const business = needManager(session);
+    // Seen items leave the list; ?includeSeen=true shows them too, with who saw them.
+    const withSeen = includeSeen === 'true';
     const day = shopDay(date);
     const window = [day.from, day.to];
     return this.database.inBusiness(business.id, async (db) => {
@@ -75,9 +81,46 @@ export class ReportsController {
         discounts: Number(sales!.discounts),
         profit: business.profit ? await this.profit(db, day.from, day.to) : null,
         tills: await this.tills(db, day.to),
-        needsAttention: await this.attention(db, day.from, day.to),
+        needsAttention: await this.attention(db, day.from, day.to, withSeen),
+        sellingMost: await this.sellingMost(db, day.from, day.to),
+        notMoving: await this.notMoving(db, day.to),
       };
     });
+  }
+
+  /** Figma 9.3: the five products that took the most money that day, practice excluded. Quantity in base units. */
+  private async sellingMost(db: pg.PoolClient, from: Date, to: Date): Promise<Today['sellingMost']> {
+    const { rows } = await db.query<{ product_id: string; name: string; quantity: string; total: string }>(
+      `select p.id as product_id, p.name, sum(l.base_quantity)::text as quantity, sum(l.total)::text as total
+       from sale_line l join sale s on s.id = l.sale_id join variant v on v.id = l.variant_id join product p on p.id = v.product_id
+       where not s.is_practice and s.status = 'completed' and s.device_time >= $1 and s.device_time < $2
+       group by p.id, p.name order by sum(l.total) desc, p.name, p.id limit 5`,
+      [from, to],
+    );
+    return rows.map((row) => ({ productId: row.product_id, name: row.name, quantity: Number(row.quantity), total: Number(row.total) }));
+  }
+
+  /**
+   * Figma 9.3: counted products with stock on hand and no real sale in the 30 days before the end of
+   * the day, at most 10, never sold first, then the longest since their last sale.
+   */
+  private async notMoving(db: pg.PoolClient, to: Date): Promise<Today['notMoving']> {
+    const { rows } = await db.query<{ product_id: string; name: string; on_hand: string; last_sold_at: Date | null }>(
+      `select * from (
+         select p.id as product_id, p.name,
+           coalesce((select sum(m.quantity) from stock_movement m join variant v on v.id = m.variant_id where v.product_id = p.id), 0)::text as on_hand,
+           (select max(s.device_time) from sale s join sale_line l on l.sale_id = s.id join variant v on v.id = l.variant_id
+            where v.product_id = p.id and not s.is_practice and s.status = 'completed' and s.device_time < $1) as last_sold_at
+         from product p
+         where p.is_counted and p.status = 'ready' and exists (select from variant v where v.product_id = p.id and v.retired_at is null)
+       ) x
+       where x.on_hand::bigint > 0 and (x.last_sold_at is null or x.last_sold_at < $1::timestamptz - interval '30 days')
+       order by x.last_sold_at asc nulls first, x.name, x.product_id limit 10`,
+      [to],
+    );
+    return rows.map((row) => ({
+      productId: row.product_id, name: row.name, onHand: Number(row.on_hand), lastSoldAt: row.last_sold_at?.toISOString() ?? null,
+    }));
   }
 
   /** What the day's sales made over their cost, less the same for what came back. */
@@ -126,11 +169,13 @@ export class ReportsController {
   }
 
   /** "Needs your attention": the kinds in day.ts, for what was made that day. */
-  private async attention(db: pg.PoolClient, from: Date, to: Date): Promise<AttentionItem[]> {
+  private async attention(db: pg.PoolClient, from: Date, to: Date, withSeen: boolean): Promise<AttentionItem[]> {
     const items: AttentionItem[] = [];
     const add = (kind: AttentionItem['kind'], rows: { id: string; at: Date; by_name: string | null; target_id: string; amount: number | null }[]) => {
       for (const row of rows) {
-        items.push({ id: `${kind}:${row.id}`, kind, at: row.at.toISOString(), byName: row.by_name ?? '', targetId: row.target_id, amount: row.amount });
+        items.push({
+          id: `${kind}:${row.id}`, kind, at: row.at.toISOString(), byName: row.by_name ?? '', targetId: row.target_id, amount: row.amount, seen: null,
+        });
       }
     };
     type Row = { id: string; at: Date; by_name: string | null; target_id: string; amount: number | null };
@@ -180,7 +225,39 @@ export class ReportsController {
        where a.action = 'reference_used_before' and s.device_time >= $1 and s.device_time < $2`,
       window,
     )).rows);
-    return items.sort((a, b) => (a.at === b.at ? a.id.localeCompare(b.id) : a.at < b.at ? 1 : -1));
+    const { rows: seen } = await db.query<{ item_id: string; by_name: string | null; at: Date }>(
+      `select a.item_id, p.full_name as by_name, a.created_at as at from attention_seen a left join person p on p.id = a.seen_by
+       where a.item_id = any($1)`,
+      [items.map((one) => one.id)],
+    );
+    for (const item of items) {
+      const row = seen.find((one) => one.item_id === item.id);
+      if (row) item.seen = { byName: row.by_name ?? '', at: row.at.toISOString() };
+    }
+    return items
+      .filter((item) => withSeen || item.seen === null)
+      .sort((a, b) => (a.at === b.at ? a.id.localeCompare(b.id) : a.at < b.at ? 1 : -1));
+  }
+
+  /**
+   * "Mark as seen" and "Mark as checked": recorded once, never changed, and the item leaves
+   * Today's list. Owner and managers. The same again answers the same.
+   */
+  @Post('attention/:id/seen')
+  @HttpCode(204)
+  async seen(@Param('id') param: string, @Session() session: Auth, @Address() address: string | null): Promise<void> {
+    const business = needManager(session);
+    const match = /^([a-z_]+):([0-9a-f-]{36})$/.exec(typeof param === 'string' ? param.toLowerCase() : '');
+    if (!match || !ATTENTION_KINDS.includes(match[1] as AttentionItem['kind'])) throw fail('invalid');
+    const itemId = `${match[1]}:${check.uuid(match[2])}`;
+    await this.database.inBusiness(business.id, async (db) => {
+      const added = await db.query(
+        `insert into attention_seen (id, business_id, item_id, seen_by, device_id) values ($1, current_business(), $2, $3, $4)
+         on conflict (business_id, item_id) do nothing`,
+        [crypto.randomUUID(), itemId, session.personId, session.deviceId],
+      );
+      if (added.rowCount) await audit(db, { action: 'attention_seen', personId: session.personId, deviceId: session.deviceId, address, after: { itemId } });
+    });
   }
 
   /** A5: the sales, newest first, 50 at a time. The last 7 days without from and to. */
@@ -230,8 +307,8 @@ export class ReportsController {
         'select p.full_name as by_name from sale s left join person p on p.id = s.person_id where s.id = $1',
         [id],
       );
-      const { rows: payments } = await db.query<{ id: string; method: PaymentMethod; amount: number; reference: string | null }>(
-        'select id, method, amount, reference from payment where sale_id = $1 order by created_at, id',
+      const { rows: payments } = await db.query<{ id: string; method: PaymentMethod; amount: number; reference: string | null; provider: MobileMoneyProvider | null }>(
+        'select id, method, amount, reference, provider from payment where sale_id = $1 order by created_at, id',
         [id],
       );
       const { rows: approvals } = await db.query<{ action: string; approved_by: string | null; method: 'online' | 'offline' }>(
@@ -244,10 +321,12 @@ export class ReportsController {
          where r.original_sale_id = $1 order by r.device_time, r.id`,
         [id],
       );
+      const { payments: refundable, ...rest } = sale;
       return {
-        ...sale,
+        ...rest,
         byName: who?.by_name ?? '',
         payments,
+        refundable,
         approvals: approvals.map((row) => ({ action: row.action, approvedBy: row.approved_by ?? '', method: row.method })),
         returns: returns.map((row) => ({ id: row.id, deviceTime: row.device_time.toISOString(), value: row.value, byName: row.by_name ?? '' })),
       };

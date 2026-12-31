@@ -298,12 +298,12 @@ export class SellingController {
 
       const added = await db.query(
         `insert into sale (id, business_id, till_id, shift_id, number, person_id, is_practice, subtotal, sale_discount, total,
-                           change, parked_sale_id, flags, device_id, device_time, credit_return_id, credit_amount)
-         values ($1, current_business(), $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) on conflict do nothing`,
+                           change, parked_sale_id, flags, device_id, device_time, credit_return_id, credit_amount, discount_reason, discount_note)
+         values ($1, current_business(), $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18) on conflict do nothing`,
         [
           sale.id, sale.tillId, sale.shiftId, sale.number, session.personId, sale.isPractice, sums.subtotal, sale.saleDiscount,
           sale.total, sale.change, sale.parkedSaleId, flags.filter((flag) => flag !== 'practice'), session.deviceId, sale.deviceTime,
-          sale.credit?.returnId ?? null, sale.credit?.amount ?? 0,
+          sale.credit?.returnId ?? null, sale.credit?.amount ?? 0, sale.discountReason, sale.discountNote,
         ],
       );
       if (!added.rowCount) {
@@ -330,8 +330,8 @@ export class SellingController {
       }
       for (const payment of sale.payments) {
         await db.query(
-          `insert into payment (id, business_id, sale_id, method, amount, reference) values ($1, current_business(), $2, $3, $4, $5)`,
-          [payment.id, sale.id, payment.method, payment.amount, payment.reference],
+          `insert into payment (id, business_id, sale_id, method, amount, reference, provider) values ($1, current_business(), $2, $3, $4, $5, $6)`,
+          [payment.id, sale.id, payment.method, payment.amount, payment.reference, payment.provider],
         );
       }
       await keepOfflineApprovals(db, sale.approvals, sale.id, session.personId, session.deviceId, sale.deviceTime);

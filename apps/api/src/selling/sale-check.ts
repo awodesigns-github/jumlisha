@@ -1,5 +1,6 @@
 import {
-  type ApiError, type ApprovalAction, type ErrorCode, PAYMENT_METHODS, type PaymentMethod, lineTotal, shareDiscount,
+  type ApiError, type ApprovalAction, DISCOUNT_REASONS, type DiscountReason, type ErrorCode, MOBILE_MONEY_PROVIDERS,
+  type MobileMoneyProvider, PAYMENT_METHODS, type PaymentMethod, lineTotal, shareDiscount,
 } from '@jumlisha/shared';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { ApiException, fail } from '../common/errors.js';
@@ -36,6 +37,8 @@ export interface PaymentIn {
   method: PaymentMethod;
   amount: number;
   reference: string | null;
+  /** Mobile money only. Null when a device that does not send it yet made the sale. */
+  provider: MobileMoneyProvider | null;
 }
 
 export interface ApprovalIn {
@@ -57,6 +60,9 @@ export interface SaleIn {
   isPractice: boolean;
   lines: LineIn[];
   saleDiscount: number;
+  /** Null when a device that does not send it yet made the sale; checked against the discount in checkSums. */
+  discountReason: DiscountReason | null;
+  discountNote: string | null;
   total: number;
   payments: PaymentIn[];
   change: number;
@@ -126,7 +132,10 @@ export function readPayment(value: unknown): PaymentIn {
   const method = one.method as PaymentMethod;
   const ref = one.reference === undefined || one.reference === null || one.reference === '' ? null : reference(one.reference);
   if (method === 'cash' && ref !== null) throw fail('invalid');
-  return { id: check.uuid(one.id), method, amount: whole(one.amount, 1), reference: ref };
+  // Missing is accepted, as sales still wait on devices that do not send it; a wrong one is refused.
+  const provider = one.provider === undefined || one.provider === null ? null : one.provider;
+  if (provider !== null && (method !== 'mobile_money' || !MOBILE_MONEY_PROVIDERS.includes(provider as MobileMoneyProvider))) throw fail('invalid');
+  return { id: check.uuid(one.id), method, amount: whole(one.amount, 1), reference: ref, provider: provider as MobileMoneyProvider | null };
 }
 
 export function readApproval(value: unknown, allowed: readonly ApprovalAction[]): ApprovalIn {
@@ -143,6 +152,12 @@ export function readApproval(value: unknown, allowed: readonly ApprovalAction[])
     method: one.method,
     token,
   };
+}
+
+function readDiscountReason(value: unknown): DiscountReason | null {
+  if (value === undefined || value === null) return null;
+  if (!DISCOUNT_REASONS.includes(value as DiscountReason)) throw fail('invalid');
+  return value as DiscountReason;
 }
 
 export function readSale(body: unknown): SaleIn {
@@ -164,6 +179,8 @@ export function readSale(body: unknown): SaleIn {
     isPractice: input.isPractice,
     lines: readLines(input.lines),
     saleDiscount: money(input.saleDiscount),
+    discountReason: readDiscountReason(input.discountReason),
+    discountNote: optional(input.discountNote, nullable((value) => (value === '' ? null : check.text(value, 200)))) ?? null,
     total: money(input.total),
     payments,
     change: money(input.change),
@@ -218,7 +235,14 @@ export function checkSums(sale: SaleIn): Sums {
   // Only cash may be more than what is due, and the difference is the change.
   if (notCash > due || paid - due !== sale.change || sale.change < 0) throw refuse('invalid', 'payments');
   if (!Number.isSafeInteger(subtotal) || subtotal > 2_147_483_647) throw refuse('invalid', 'line_total');
-  return { subtotal, discount: subtotal - sale.total };
+  const discount = subtotal - sale.total;
+  // A reason goes with a discount, and a note with 'other'. A sale without a reason is still kept: it
+  // may have waited on a device that does not send one yet.
+  if (sale.discountReason !== null && discount === 0) throw refuse('invalid', 'discount_reason');
+  if (sale.discountNote !== null && sale.discountReason === null) throw refuse('invalid', 'discount_reason');
+  if (sale.discountReason === 'other' && sale.discountNote === null) throw refuse('invalid', 'discount_reason');
+  if (sale.discountReason !== 'other' && sale.discountNote !== null) throw refuse('invalid', 'discount_reason');
+  return { subtotal, discount };
 }
 
 /**

@@ -1,5 +1,5 @@
 import { Body, Controller, Get, HttpCode, Inject, Post, Query } from '@nestjs/common';
-import { type ApprovalAction, type ReturnSaved, type SaleForReturn, readBarcode, returnValue } from '@jumlisha/shared';
+import { type ApprovalAction, type PaymentMethod, type ReturnSaved, type SaleForReturn, readBarcode, returnValue } from '@jumlisha/shared';
 import type pg from 'pg';
 import { Database } from '../database.js';
 import { fail } from '../common/errors.js';
@@ -280,6 +280,7 @@ export async function salesForReturn(db: pg.PoolClient, ids: string[]): Promise<
      from sale_line l left join unit u on u.id = l.unit_id where l.sale_id = any($1) order by l.sale_id, l.position`,
     [ids],
   );
+  const paid = await paidByMethod(db, ids);
   return ids.flatMap((id) => {
     const sale = sales.find((one) => one.id === id);
     if (!sale) return [];
@@ -289,6 +290,24 @@ export async function salesForReturn(db: pg.PoolClient, ids: string[]): Promise<
         id: line.id, nameAtSale: line.name_at_sale, quantity: line.quantity, total: line.total, returned: line.returned,
         pricedPer: line.priced_per, unitName: line.unit_name,
       })),
+      payments: paid.filter((row) => row.sale_id === id).map((row) => ({ method: row.method, paid: Number(row.paid), refunded: Number(row.refunded) })),
     }];
   });
+}
+
+/**
+ * How each sale was paid, by method (cash less the change given), and what its returns gave back by
+ * each method. Refunds by a method never go over paid − refunded.
+ */
+export async function paidByMethod(db: pg.PoolClient, ids: string[]): Promise<{ sale_id: string; method: PaymentMethod; paid: string; refunded: string }[]> {
+  const { rows } = await db.query<{ sale_id: string; method: PaymentMethod; paid: string; refunded: string }>(
+    `select p.sale_id, p.method,
+       (sum(p.amount) - case when p.method = 'cash' then max(s.change) else 0 end)::text as paid,
+       coalesce((select sum(f.amount) from return_refund f join sale_return r on r.id = f.return_id
+                 where r.original_sale_id = p.sale_id and f.method = p.method), 0)::text as refunded
+     from payment p join sale s on s.id = p.sale_id where p.sale_id = any($1)
+     group by p.sale_id, p.method order by p.sale_id, p.method`,
+    [ids],
+  );
+  return rows;
 }

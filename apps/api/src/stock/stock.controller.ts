@@ -1,6 +1,7 @@
 import { Body, Controller, Get, HttpCode, Inject, Param, Post, Query } from '@nestjs/common';
 import {
-  type CountResult, type StockLevel, type StockMovement, type StockPage, type StockReason, can, pricedPer,
+  COUNT_REASONS, type CountReason, type CountResult, type StockLevel, type StockMovement, type StockPage, type StockReason,
+  type StockSummary, can, pricedPer,
 } from '@jumlisha/shared';
 import type pg from 'pg';
 import { Database } from '../database.js';
@@ -333,6 +334,77 @@ export class StockController {
         );
       }
     }).catch(clash);
+  }
+
+  /**
+   * Figma 7.5: why each difference was found, asked only after the count was accepted, so the count
+   * is never steered. Only variants whose line had a difference, once each; the same reason again
+   * answers the same, another one is refused. Stock keeper, manager or owner.
+   */
+  @Post('counts/:id/reasons')
+  @HttpCode(204)
+  async countReasons(@Param('id') param: string, @Body() body: unknown, @Session() session: Auth): Promise<void> {
+    const business = needRight(session, 'change_stock');
+    const countId = check.uuid(param);
+    const given = list(check.object(body).lines, 1000).map((item) => {
+      const one = check.object(item);
+      if (!COUNT_REASONS.includes(one.reason as CountReason)) throw fail('invalid');
+      const note = optional(one.note, nullable((value) => (value === '' ? null : check.text(value, 200)))) ?? null;
+      if (one.reason === 'other' && note === null) throw fail('invalid');
+      return { variantId: check.uuid(one.variantId), reason: one.reason as CountReason, note };
+    });
+    if (given.length === 0 || new Set(given.map((one) => one.variantId)).size !== given.length) throw fail('invalid');
+    await this.database.inBusiness(business.id, async (db) => {
+      const { rows: counts } = await db.query<{ accepted_at: Date | null }>('select accepted_at from stock_count where id = $1', [countId]);
+      if (!counts[0]) throw fail('not_found');
+      if (!counts[0].accepted_at) throw refuse('invalid', 'count_not_accepted', 409);
+      const { rows: lines } = await db.query<{ id: string; variant_id: string; difference: number; reason: string | null; note: string | null }>(
+        `select l.id, l.variant_id, l.counted - l.expected as difference, r.reason, r.note
+         from count_line l left join count_reason r on r.count_line_id = l.id
+         where l.count_id = $1 and l.variant_id = any($2)`,
+        [countId, given.map((one) => one.variantId)],
+      );
+      for (const one of given) {
+        const line = lines.find((row) => row.variant_id === one.variantId);
+        if (!line || line.difference === 0) throw refuse('invalid', 'no_difference');
+        if (line.reason !== null) {
+          if (line.reason !== one.reason || line.note !== one.note) throw refuse('invalid', 'reason_given', 409);
+          continue;
+        }
+        const added = await db.query(
+          `insert into count_reason (id, business_id, count_line_id, reason, note, given_by, device_id)
+           values ($1, current_business(), $2, $3, $4, $5, $6) on conflict (business_id, count_line_id) do nothing`,
+          [crypto.randomUUID(), line.id, one.reason, one.note, session.personId, session.deviceId],
+        );
+        if (!added.rowCount) {
+          const { rows } = await db.query<{ reason: string; note: string | null }>('select reason, note from count_reason where count_line_id = $1', [line.id]);
+          if (rows[0]?.reason !== one.reason || rows[0]?.note !== one.note) throw refuse('invalid', 'reason_given', 409);
+        }
+      }
+    }).catch(clash);
+  }
+
+  /**
+   * Figma 7.6: how an item's stock moved in the last `days` days (1 to 365, 30 when not given), as
+   * sums per reason, by the time each movement was made. Those who may see stock.
+   */
+  @Get('stock/:variantId/summary')
+  async summary(@Param('variantId') param: string, @Query('days') daysParam: unknown, @Session() session: Auth): Promise<StockSummary> {
+    const business = needRight(session, 'see_stock');
+    const variantId = check.uuid(param);
+    const days = daysParam === undefined || daysParam === '' ? 30 : typeof daysParam === 'string' && /^\d{1,3}$/.test(daysParam) ? Number(daysParam) : NaN;
+    if (!Number.isInteger(days) || days < 1 || days > 365) throw fail('invalid');
+    return this.database.inBusiness(business.id, async (db) => {
+      const known = await db.query('select from variant where id = $1', [variantId]);
+      if (!known.rowCount) throw fail('not_found');
+      const { rows } = await db.query<{ reason: StockReason; quantity: string }>(
+        `select reason, sum(quantity)::text as quantity from stock_movement
+         where variant_id = $1 and coalesce(device_time, created_at) >= now() - make_interval(days => $2)
+         group by reason order by reason`,
+        [variantId, days],
+      );
+      return { variantId, days, byReason: rows.map((row) => ({ reason: row.reason, quantity: Number(row.quantity) })) };
+    });
   }
 
   /**

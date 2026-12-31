@@ -1,5 +1,5 @@
 import { Body, Controller, Delete, Get, Header, HttpCode, Inject, Param, Put, StreamableFile } from '@nestjs/common';
-import type { ApiError, BusinessDetails, DeviceRow } from '@jumlisha/shared';
+import { type ApiError, type BusinessDetails, type DeviceRow, EXPORT_FILES, type ExportFile } from '@jumlisha/shared';
 import type pg from 'pg';
 import { Database } from '../database.js';
 import { ApiException, fail } from '../common/errors.js';
@@ -213,6 +213,26 @@ export class BusinessController {
         before: { name: rows[0].name, tillId: rows[0].till_id }, after: { confirmed: confirm, openShifts: open.map((one) => one.id) },
       });
     });
+  }
+
+  /**
+   * Figma 9.8: one file of the download on its own, GET /api/export/:file.csv for EXPORT_FILES. The
+   * same rows and the same safe text as in the zip. Owner only, audited.
+   */
+  @Get('export/:file')
+  @Header('cache-control', 'no-store')
+  async downloadOne(@Param('file') param: string, @Session() session: Auth, @Address() address: string | null): Promise<StreamableFile> {
+    const business = needRight(session, 'run_business');
+    const match = /^([a-z-]+)\.csv$/.exec(param);
+    const file = match?.[1] as ExportFile | undefined;
+    if (!file || !EXPORT_FILES.includes(file)) throw fail('not_found');
+    const entry = EXPORT.find((one) => one.name === `${file.replaceAll('-', '_')}.csv`)!;
+    const data = await this.database.inBusiness(business.id, async (db) => {
+      const csv = await csvFile(db, entry.sql);
+      await audit(db, { action: 'data_downloaded', personId: session.personId, deviceId: session.deviceId, address, after: { what: file, rows: csv.rows } });
+      return csv.data;
+    });
+    return new StreamableFile(data, { type: 'text/csv; charset=utf-8', disposition: `attachment; filename="${file}.csv"`, length: data.length });
   }
 
   /** A6: everything, as CSV files in one zip. Owner only, audited, never kept by a browser cache. */
