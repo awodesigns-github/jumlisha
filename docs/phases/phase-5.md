@@ -37,4 +37,4 @@ Every remaining Stage 2 test in `tests.md` passes. Two checks are by hand and ar
 - **Closing** is approved by a manager or owner; a manager may not approve their own close, an owner may. A difference needs an explanation.
 - **Profit** leaves out lines sold without a known cost.
 - **Removing a device** ends its sessions and approval keys and keeps its till number, so slip numbers never clash. The owner cannot remove the device they are using.
-- **Backups:** `apps/api/scripts/backup.sh` and `restore.sh`, see `docs/hosting.md`. A nightly backup on Railway needs storage outside Railway, which costs money, so it waits for Joseph.
+- **Backups:** `apps/api/scripts/backup.sh` and `restore.sh`, see `docs/hosting.md`. **Joseph decided on 31 December 2026 to keep backups by hand for now**; a nightly backup needs paid storage outside Railway.
