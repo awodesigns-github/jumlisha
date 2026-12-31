@@ -13,7 +13,9 @@ import * as counts from '../../../apps/web/src/offline/count-store';
 import * as imports from '../../../apps/web/src/offline/import-file';
 import * as stock from '../../../apps/web/src/offline/stock-copy';
 import * as shelves from '../../../apps/web/src/offline/shelf-store';
+// Phase 5: returns, swaps, cash in and out, counting and closing on the device.
+import * as day from '../../../apps/web/src/offline/day-store';
 import { SaleTrial } from '../../../apps/web/src/offline/sale-trial';
 
-Object.assign(window, { lib: { copy, sales, signIn, counts, imports, stock, shelves } });
+Object.assign(window, { lib: { copy, sales, signIn, counts, imports, stock, shelves, day } });
 createRoot(document.getElementById('root')!).render(createElement(SaleTrial));

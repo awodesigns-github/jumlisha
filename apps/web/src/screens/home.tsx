@@ -1,15 +1,16 @@
 import { can, type CurrentBusiness, type Me } from '@jumlisha/shared';
-import { Clock, Inbox, Lock, Package, ScanBarcode, Store, User } from 'lucide-react';
+import { Banknote, ChartNoAxesColumn, Clock, Inbox, Lock, Package, RotateCcw, ScanBarcode, Settings, Store, User } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Navigate, useLocation, useNavigate } from 'react-router';
 import { Button } from '../ui/button';
 import { Notice } from '../ui/notice';
 import { AppScreen, AuthScreen, CardList, CardRow } from '../ui/screen';
 import { fill, useText } from '../ui/text';
+import { lookOf, showLook } from '../ui/theme';
 import { api } from './api';
 import { chooseProductCopy } from '../offline/products-copy';
 import { ErrorNotice, rolesText, useAction } from './parts';
-import { mayArrangeCategories, shellOf } from './product-parts';
+import { mayArrangeCategories, maySeeDay, shellOf } from './product-parts';
 import { DeviceSalesSheet } from './sell-parts';
 import { useSaleStore } from '../offline/sale-store';
 import { useSession } from './session';
@@ -33,6 +34,17 @@ function useAskAgain(active: boolean) {
 export function SignedIn({ children }: { children: (me: Me, current: CurrentBusiness) => ReactNode }) {
   const { me, locked, ended } = useSession();
   const { pathname, search } = useLocation();
+  const { language, setLanguage } = useText();
+  const personId = me?.person.id;
+  useEffect(() => {
+    // "How it looks" is kept for each person on this device (10.1): theirs shows once they are in.
+    if (!personId) return;
+    const look = lookOf(personId);
+    if (!look) return;
+    showLook(look);
+    if (look.language !== language) setLanguage(look.language);
+    // Only when the person changes; their later choices are applied where they are made.
+  }, [personId]);
   useEffect(() => {
     // Remembers that this person helps here, so the screen can say their time ended when the role goes.
     if (!me?.current) return;
@@ -210,6 +222,9 @@ function Home({ me, current }: { me: Me; current: CurrentBusiness }) {
   const maySeeStock = can(current.roles, 'see_stock');
   const mayCheck = can(current.roles, 'check_shelves');
   const mayImport = can(current.roles, 'import_list');
+  const mayReturn = can(current.roles, 'start_return');
+  const mayClose = can(current.roles, 'run_own_shift');
+  const maySeeTheDay = maySeeDay(current.roles);
   const sale = useSaleStore(me);
   const [device, setDevice] = useState(false);
   const first = me.person.fullName.split(' ')[0] ?? '';
@@ -219,11 +234,15 @@ function Home({ me, current }: { me: Me; current: CurrentBusiness }) {
   if (helperOnly(current.roles) && me.businesses.length <= 1) return <Navigate to="/shelf-check" replace />;
 
   return (
-    <AppScreen title={current.name} {...shellOf(me, current)}>
+    <AppScreen title={current.name} bar {...shellOf(me, current)}>
       <p className="type-section text-foreground">{fill(t.home.greeting, { name: first })}</p>
       <p className="type-body text-muted-foreground">{fill(t.home.signedInAs, { name: `${me.person.fullName}, ${rolesText(t, current.roles).toLowerCase()}` })}</p>
       <CardList>
         {maySell && <CardRow icon={<Store size={24} aria-hidden />} title={t.common.sell} detail={t.home.sellDetail} onClick={() => void navigate('/sell')} />}
+        {maySeeTheDay && <CardRow icon={<ChartNoAxesColumn size={24} aria-hidden />} title={t.nav.today} detail={t.home.todayDetail} onClick={() => void navigate('/today')} />}
+        {maySeeTheDay && <CardRow icon={<Banknote size={24} aria-hidden />} title={t.nav.sales} detail={t.home.salesDetail} onClick={() => void navigate('/sales')} />}
+        {mayReturn && sale.shift && <CardRow icon={<RotateCcw size={24} aria-hidden />} title={t.sell.returnRow} detail={t.home.returnDetail} onClick={() => void navigate('/returns/new')} />}
+        {mayClose && sale.shift && <CardRow icon={<Lock size={24} aria-hidden />} title={t.nav.closeDay} detail={t.home.closeDetail} onClick={() => void navigate('/shift/close')} />}
         {isOwner && (
           <CardRow
             icon={<Inbox size={24} aria-hidden />}
@@ -243,7 +262,7 @@ function Home({ me, current }: { me: Me; current: CurrentBusiness }) {
         {mayArrange && <CardRow title={t.categories.title} detail={t.categories.intro} onClick={() => void navigate('/categories')} />}
         {mayInvite && <CardRow title={t.people.title} detail={t.people.add} onClick={() => void navigate('/people')} />}
         {mayInvite && <CardRow title={t.roles.title} detail={t.roles.intro} onClick={() => void navigate('/roles')} />}
-        <CardRow title={t.settings.title} detail={t.settings.homeDetail} onClick={() => void navigate('/settings')} />
+        <CardRow icon={<Settings size={24} aria-hidden />} title={t.nav.more} detail={t.home.moreDetail} onClick={() => void navigate('/more')} />
         {me.businesses.length > 1 && (
           <CardRow
             title={t.home.switchBusiness}

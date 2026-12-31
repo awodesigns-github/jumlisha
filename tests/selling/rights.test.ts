@@ -56,7 +56,7 @@ const ACTIONS: [string, Right, (c: Client) => Promise<{ answer: Awaited<ReturnTy
   }],
   ['POST /approvals', 'sell', async (c) => {
     const saleId = randomUUID();
-    const answer = await c.post('/approvals', { action: 'discount_above_limit', saleId, login: team.owner.email, password: team.owner.password });
+    const answer = await c.post('/approvals', { action: 'discount_above_limit', saleId, amount: 0, login: team.owner.email, password: team.owner.password });
     return { answer, added: async () => (await admin.query('select from approval where target_id = $1', [saleId])).rowCount! };
   }],
   ['POST /sales', 'sell', async (c) => {

@@ -251,7 +251,7 @@ describe('the helper', () => {
     const parked = randomUUID();
     expectRefused(await helper.post('/parked-sales', { id: parked, tillId: till.till.till.id, name: 'Mama Test', lines: sale.lines, deviceTime: now() }), 403, 'not_allowed');
     expect((await admin.query('select from parked_sale where id = $1', [parked])).rowCount).toBe(0);
-    expectRefused(await helper.post('/approvals', { action: 'discount_above_limit', saleId: sale.id, login: team.helper.email, password: team.helper.password }), 403, 'not_allowed');
+    expectRefused(await helper.post('/approvals', { action: 'discount_above_limit', saleId: sale.id, amount: 0, login: team.helper.email, password: team.helper.password }), 403, 'not_allowed');
     expectRefused(await helper.get('/payments/reference/QK12AB34'), 403, 'not_allowed');
     expectRefused(await helper.post('/device-key'), 403, 'not_allowed');
   });

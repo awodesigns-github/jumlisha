@@ -18,6 +18,10 @@ import { SellingController } from './selling/selling.controller.js';
 import { ImportsController } from './stock/imports.controller.js';
 import { OnboardingController } from './stock/onboarding.controller.js';
 import { StockController } from './stock/stock.controller.js';
+import { BusinessController } from './day/business.controller.js';
+import { ReportsController } from './day/reports.controller.js';
+import { ReturnsController } from './day/returns.controller.js';
+import { ShiftsController } from './day/shifts.controller.js';
 
 
 // The trial address has no sign-in. It exists only in tests, and never on a public server.
@@ -28,7 +32,9 @@ const outbox = settings.outbox ? [OutboxController] : [];
 @Module({
   controllers: [HealthController, AuthController, InvitationsController, PeopleController, CategoriesController,
     // Before ProductsController, so GET /api/products/export.csv is not read as a product id.
-    ImportsController, ProductsController, SellingController, StockController, OnboardingController, ...trial, ...outbox],
+    ImportsController, ProductsController, SellingController, StockController, OnboardingController,
+    // Before ReportsController, so GET /api/sales/find is not read as a sale id.
+    ReturnsController, ReportsController, ShiftsController, BusinessController, ...trial, ...outbox],
   providers: [
     Database,
     AuthService,

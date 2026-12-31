@@ -82,6 +82,25 @@ export interface CountLine {
   countedAt: string;
 }
 
+/**
+ * After accepting, each difference is explained (drawn in Figma 7.5): POST /api/counts/:id/reasons → 204.
+ * Shown only after accepting, so the count is never steered by the expected number.
+ */
+/** As drawn in Figma 7.5, plus the reasons the server already took. */
+export const COUNT_REASONS = ['damaged', 'expired', 'stolen', 'used_in_shop', 'not_recorded', 'miscounted_before', 'unknown', 'other'] as const;
+export type CountReason = (typeof COUNT_REASONS)[number];
+
+export interface CountReasons {
+  lines: { variantId: string; reason: CountReason; note: string | null }[];
+}
+
+/** GET /api/stock/:variantId/summary?days=30 → StockSummary: sums per reason (Figma 7.6). */
+export interface StockSummary {
+  variantId: string;
+  days: number;
+  byReason: { reason: StockReason; quantity: number }[];
+}
+
 export interface CountResult {
   id: string;
   lines: { variantId: string; expected: number; counted: number; difference: number }[];

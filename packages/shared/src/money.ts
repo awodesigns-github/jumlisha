@@ -79,3 +79,18 @@ export function shareDiscount(lineTotals: readonly number[], saleDiscount: numbe
   }
   return shares;
 }
+
+/**
+ * What was really paid for `returning` units of a sale line, when `alreadyReturned` came back before.
+ * Each unit's share is counted on the running total and rounded down, so returning a line in parts
+ * always adds up to exactly its total, and the last unit takes what is left.
+ * Example: a line of 3 for 10,000 gives back 3,333, then 3,333, then 3,334.
+ */
+export function returnValue(lineTotal: number, lineQuantity: number, alreadyReturned: number, returning: number): number {
+  for (const n of [lineTotal, lineQuantity, alreadyReturned, returning]) {
+    if (!Number.isSafeInteger(n) || n < 0) throw new RangeError('returnValue needs whole numbers of 0 or more');
+  }
+  if (lineQuantity === 0 || alreadyReturned + returning > lineQuantity) throw new RangeError('More returned than was sold');
+  const paidFor = (q: number) => (q === lineQuantity ? lineTotal : Number((BigInt(lineTotal) * BigInt(q)) / BigInt(lineQuantity)));
+  return paidFor(alreadyReturned + returning) - paidFor(alreadyReturned);
+}

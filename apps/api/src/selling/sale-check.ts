@@ -1,5 +1,6 @@
 import {
-  type ApiError, type ApprovalAction, type ErrorCode, PAYMENT_METHODS, type PaymentMethod, lineTotal, shareDiscount,
+  type ApiError, type ApprovalAction, DISCOUNT_REASONS, type DiscountReason, type ErrorCode, MOBILE_MONEY_PROVIDERS,
+  type MobileMoneyProvider, PAYMENT_METHODS, type PaymentMethod, lineTotal, shareDiscount,
 } from '@jumlisha/shared';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { ApiException, fail } from '../common/errors.js';
@@ -36,11 +37,15 @@ export interface PaymentIn {
   method: PaymentMethod;
   amount: number;
   reference: string | null;
+  /** Mobile money only. Null when a device that does not send it yet made the sale. */
+  provider: MobileMoneyProvider | null;
 }
 
 export interface ApprovalIn {
   id: string;
   action: ApprovalAction;
+  /** As in ApprovalAsk: bound into the token and the offline signature. */
+  amount: number;
   approvedBy: string;
   method: 'online' | 'offline';
   token: string;
@@ -55,14 +60,31 @@ export interface SaleIn {
   isPractice: boolean;
   lines: LineIn[];
   saleDiscount: number;
+  /** Null when a device that does not send it yet made the sale; checked against the discount in checkSums. */
+  discountReason: DiscountReason | null;
+  discountNote: string | null;
   total: number;
   payments: PaymentIn[];
   change: number;
   approvals: ApprovalIn[];
   parkedSaleId: string | null;
+  /** The swap's return that pays part of this sale. The payments cover total − amount. */
+  credit: { returnId: string; amount: number } | null;
 }
 
-export const APPROVAL_ACTIONS: readonly ApprovalAction[] = ['discount_above_limit', 'reference_used_before'];
+/** Every action a manager or owner may approve at a till. */
+export const APPROVAL_ACTIONS: readonly ApprovalAction[] = ['discount_above_limit', 'reference_used_before', 'refund', 'close_shift'];
+/** The ones a sale carries. */
+export const SALE_APPROVAL_ACTIONS: readonly ApprovalAction[] = ['discount_above_limit', 'reference_used_before'];
+
+/**
+ * What an approval is for, as a whole number. Only a closing difference may be below zero.
+ */
+export function approvalAmount(value: unknown, action: ApprovalAction): number {
+  const min = action === 'close_shift' ? -2_147_483_647 : 0;
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < min || value > 2_147_483_647) throw fail('invalid');
+  return value;
+}
 
 /** A time the device wrote, as an ISO text. */
 export function deviceTime(value: unknown): Date {
@@ -104,35 +126,50 @@ export function readLines(value: unknown): LineIn[] {
   return lines;
 }
 
-function readPayment(value: unknown): PaymentIn {
+export function readPayment(value: unknown): PaymentIn {
   const one = check.object(value);
   if (!PAYMENT_METHODS.includes(one.method as PaymentMethod)) throw fail('invalid');
   const method = one.method as PaymentMethod;
   const ref = one.reference === undefined || one.reference === null || one.reference === '' ? null : reference(one.reference);
   if (method === 'cash' && ref !== null) throw fail('invalid');
-  return { id: check.uuid(one.id), method, amount: whole(one.amount, 1), reference: ref };
+  // Missing is accepted, as sales still wait on devices that do not send it; a wrong one is refused.
+  const provider = one.provider === undefined || one.provider === null ? null : one.provider;
+  if (provider !== null && (method !== 'mobile_money' || !MOBILE_MONEY_PROVIDERS.includes(provider as MobileMoneyProvider))) throw fail('invalid');
+  return { id: check.uuid(one.id), method, amount: whole(one.amount, 1), reference: ref, provider: provider as MobileMoneyProvider | null };
 }
 
-function readApproval(value: unknown): ApprovalIn {
+export function readApproval(value: unknown, allowed: readonly ApprovalAction[]): ApprovalIn {
   const one = check.object(value);
-  if (!APPROVAL_ACTIONS.includes(one.action as ApprovalAction)) throw fail('invalid');
+  if (!allowed.includes(one.action as ApprovalAction)) throw fail('invalid');
   if (one.method !== 'online' && one.method !== 'offline') throw fail('invalid');
   // Checked with the sale: one that is missing or does not verify refuses it with approval_invalid.
   const token = typeof one.token === 'string' && one.token.length <= 128 ? one.token : '';
   return {
     id: check.uuid(one.id),
     action: one.action as ApprovalAction,
+    amount: approvalAmount(one.amount, one.action as ApprovalAction),
     approvedBy: check.uuid(one.approvedBy),
     method: one.method,
     token,
   };
 }
 
+function readDiscountReason(value: unknown): DiscountReason | null {
+  if (value === undefined || value === null) return null;
+  if (!DISCOUNT_REASONS.includes(value as DiscountReason)) throw fail('invalid');
+  return value as DiscountReason;
+}
+
 export function readSale(body: unknown): SaleIn {
   const input = check.object(body);
   if (typeof input.isPractice !== 'boolean') throw fail('invalid');
   const payments = list(input.payments, 10).map(readPayment);
-  const approvals = list(input.approvals ?? [], 4).map(readApproval);
+  const approvals = list(input.approvals ?? [], 4).map((one) => readApproval(one, SALE_APPROVAL_ACTIONS));
+  let credit: SaleIn['credit'] = null;
+  if (input.credit !== undefined && input.credit !== null) {
+    const given = check.object(input.credit);
+    credit = { returnId: check.uuid(given.returnId), amount: whole(given.amount, 1) };
+  }
   const sale: SaleIn = {
     id: check.uuid(input.id),
     tillId: check.uuid(input.tillId),
@@ -142,12 +179,17 @@ export function readSale(body: unknown): SaleIn {
     isPractice: input.isPractice,
     lines: readLines(input.lines),
     saleDiscount: money(input.saleDiscount),
+    discountReason: readDiscountReason(input.discountReason),
+    discountNote: optional(input.discountNote, nullable((value) => (value === '' ? null : check.text(value, 200)))) ?? null,
     total: money(input.total),
     payments,
     change: money(input.change),
     approvals,
     parkedSaleId: optional(input.parkedSaleId, nullable(check.uuid)) ?? null,
+    credit,
   };
+  // A practice sale is never paid from a return.
+  if (credit && sale.isPractice) throw fail('invalid');
   const ids = [sale.id, ...sale.lines.map((one) => one.id), ...payments.map((one) => one.id), ...approvals.map((one) => one.id)];
   if (new Set(ids).size !== ids.length) throw fail('invalid');
   return sale;
@@ -184,12 +226,23 @@ export function checkSums(sale: SaleIn): Sums {
   const shares = findShares(totals, sale.lines.map((line) => line.discount), sale.saleDiscount);
   if (!shares) throw refuse('invalid', 'sale_discount');
 
+  // A swap's sale is paid in part from its return: the payments cover what is left.
+  const credit = sale.credit?.amount ?? 0;
+  if (credit > sale.total) throw refuse('invalid', 'credit');
+  const due = sale.total - credit;
   const paid = sale.payments.reduce((a, b) => a + b.amount, 0);
   const notCash = sale.payments.filter((one) => one.method !== 'cash').reduce((a, b) => a + b.amount, 0);
-  // Only cash may be more than the total, and the difference is the change.
-  if (notCash > sale.total || paid - sale.total !== sale.change || sale.change < 0) throw refuse('invalid', 'payments');
+  // Only cash may be more than what is due, and the difference is the change.
+  if (notCash > due || paid - due !== sale.change || sale.change < 0) throw refuse('invalid', 'payments');
   if (!Number.isSafeInteger(subtotal) || subtotal > 2_147_483_647) throw refuse('invalid', 'line_total');
-  return { subtotal, discount: subtotal - sale.total };
+  const discount = subtotal - sale.total;
+  // A reason goes with a discount, and a note with 'other'. A sale without a reason is still kept: it
+  // may have waited on a device that does not send one yet.
+  if (sale.discountReason !== null && discount === 0) throw refuse('invalid', 'discount_reason');
+  if (sale.discountNote !== null && sale.discountReason === null) throw refuse('invalid', 'discount_reason');
+  if (sale.discountReason === 'other' && sale.discountNote === null) throw refuse('invalid', 'discount_reason');
+  if (sale.discountReason !== 'other' && sale.discountNote !== null) throw refuse('invalid', 'discount_reason');
+  return { subtotal, discount };
 }
 
 /**
@@ -228,17 +281,19 @@ export function findShares(totals: readonly number[], discounts: readonly number
 
 // ---- Approval tokens ----
 
-function tokenText(approvalId: string, businessId: string, action: ApprovalAction, saleId: string, approvedBy: string): string {
-  return ['v1', approvalId, businessId, action, saleId, approvedBy].join('|');
+function tokenText(approvalId: string, businessId: string, action: ApprovalAction, saleId: string, approvedBy: string, amount: number): string {
+  return ['v2', approvalId, businessId, action, saleId, approvedBy, String(amount)].join('|');
 }
 
-/** Bound to one approval, one business, one action, one sale and one approver. */
-export function approvalToken(approvalId: string, businessId: string, action: ApprovalAction, saleId: string, approvedBy: string): string {
-  return createHmac('sha256', settings.approvalSecret).update(tokenText(approvalId, businessId, action, saleId, approvedBy)).digest('base64url');
+/** Bound to one approval, one business, one action, one target, one approver and one amount. */
+export function approvalToken(approvalId: string, businessId: string, action: ApprovalAction, saleId: string, approvedBy: string, amount: number): string {
+  return createHmac('sha256', settings.approvalSecret).update(tokenText(approvalId, businessId, action, saleId, approvedBy, amount)).digest('base64url');
 }
 
-export function tokenMatches(token: string, approvalId: string, businessId: string, action: ApprovalAction, saleId: string, approvedBy: string): boolean {
-  const expected = Buffer.from(approvalToken(approvalId, businessId, action, saleId, approvedBy));
+export function tokenMatches(
+  token: string, approvalId: string, businessId: string, action: ApprovalAction, saleId: string, approvedBy: string, amount: number,
+): boolean {
+  const expected = Buffer.from(approvalToken(approvalId, businessId, action, saleId, approvedBy, amount));
   const given = Buffer.from(token);
   return given.length === expected.length && timingSafeEqual(given, expected);
 }

@@ -100,10 +100,10 @@ describe('B cannot reach A', () => {
 
   test("A's owner cannot approve in B, and A's approval token does not work in B", async () => {
     const saleB = makeSale(atB, { lines: [{ product: itemB }] });
-    expectRefused(await b.client.post('/approvals', { action: 'reference_used_before', saleId: saleB.id, login: a.email, password: a.password }), 403, 'not_allowed');
+    expectRefused(await b.client.post('/approvals', { action: 'reference_used_before', saleId: saleB.id, amount: 1000, login: a.email, password: a.password }), 403, 'not_allowed');
 
     // A token A's owner really got, for a sale id B then uses.
-    const tokenA = await approve(atA, saleB.id, 'reference_used_before', a);
+    const tokenA = await approve(atA, saleB.id, 'reference_used_before', a, 1000);
     const reference = `QK${randomUUID().slice(0, 8)}`;
     await sell(atB, { lines: [{ product: itemB }], payments: [{ method: 'mobile_money', amount: 1000, reference }] });
     const again = makeSale(atB, { lines: [{ product: itemB }], payments: [{ method: 'mobile_money', amount: 1000, reference }], id: saleB.id });
@@ -111,9 +111,9 @@ describe('B cannot reach A', () => {
     expectRefusedSale(await send(atB, again), 422, 'not_allowed', 'approval_token');
     // Nor as an offline approval by A's owner, signed with A's real key: for A's device, and as if for B's.
     const keyA = await deviceKey(a.client);
-    again.approvals = [offlineApproval(keyA, saleB.id, 'reference_used_before')];
+    again.approvals = [offlineApproval(keyA, saleB.id, 'reference_used_before', 1000)];
     expectRefusedSale(await send(atB, again), 422, 'not_allowed', 'approval_invalid');
-    again.approvals = [offlineApproval(keyA, saleB.id, 'reference_used_before', { deviceId: b.client.deviceId })];
+    again.approvals = [offlineApproval(keyA, saleB.id, 'reference_used_before', 1000, { deviceId: b.client.deviceId })];
     expectRefusedSale(await send(atB, again), 422, 'not_allowed', 'approval_invalid');
     expect((await stored(saleB.id)).sale).toEqual([]);
   });

@@ -1,4 +1,4 @@
-import { can, formatShillings, type ApprovalAction, type BaseUnit, type CurrentBusiness, type Me, type PaymentMethod } from '@jumlisha/shared';
+import { can, formatShillings, MOBILE_MONEY_PROVIDERS, type ApprovalAction, type MobileMoneyProvider, type BaseUnit, type CurrentBusiness, type Me, type PaymentMethod } from '@jumlisha/shared';
 import { ArrowLeft, Banknote, CreditCard, Landmark, Printer, Send, Smartphone, Split, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Navigate, useNavigate } from 'react-router';
@@ -14,13 +14,14 @@ import { Sum, SumRow } from '../ui/sum-row';
 import { fill, useText } from '../ui/text';
 import type { Text } from '../ui/text/en';
 import { say } from '../ui/toast';
-import { printSlip, quantityText, shareSlip, slipOf, timeText, type SlipData } from '../devices/slip';
+import { printSlip, quantityText, shareSlip, slipOf, swapSlipOf, timeText, type SlipData } from '../devices/slip';
 import { useScanner } from '../devices/scanner';
-import { addPayment, approvalsNeeded, finishSale, removePayment, SaleStoreError, useSaleStore, type DraftPayment, type Finished, type PaymentProblem, type SaleSnapshot } from '../offline/sale-store';
+import { addPayment, approvalsNeeded, discountReasonNeeded, finishSale, removePayment, SaleStoreError, useSaleStore, type DraftPayment, type Finished, type PaymentProblem, type SaleSnapshot } from '../offline/sale-store';
 import { SignedIn } from './home';
 import { NotAllowed } from './not-allowed';
 import { useProducts } from './products-data';
-import { ApproveSheet, OnlineLabel, slipWordsOf } from './sell-parts';
+import { ReturnSlipView } from './day-parts';
+import { ApproveSheet, OnlineLabel, returnSlipWordsOf, slipWordsOf } from './sell-parts';
 
 /** D1 and D2: /pay, screens 4.1 to 4.5, 4.8 and 4.9. */
 export function PayScreen() {
@@ -32,6 +33,7 @@ function PayGate({ me, current }: { me: Me; current: CurrentBusiness }) {
   const [finished, setFinished] = useState<Finished | null>(null);
   // Finishing empties the open sale before it answers: do not go back to Sell in between.
   const finishing = useRef(false);
+  if (finished?.swap) return <SwapDone current={current} finished={{ ...finished, swap: finished.swap }} />;
   if (finished) return <Done current={current} finished={finished} />;
   if (!sale.ready || sale.businessId !== current.id) return <div className="min-h-dvh bg-background" />;
   if (!sale.till || !sale.shift || !sale.draft || sale.draft.lines.length === 0) {
@@ -70,12 +72,30 @@ function quickAmounts(left: number): number[] {
   return [...out].sort((a, b) => a - b).slice(0, 3);
 }
 
+/** Figma 4.2 "Which one?": the mobile money network, kept with the payment. */
+function NetworkChoice({ value, onChange }: { value: MobileMoneyProvider | null; onChange: (next: MobileMoneyProvider) => void }) {
+  const { t } = useText();
+  return (
+    <div className="flex flex-col gap-8">
+      <p className="type-label-small text-foreground">{t.pay.whichOne}</p>
+      <Chips
+        label={t.pay.whichOne}
+        // Nothing chosen yet matches no option.
+        value={(value ?? '') as MobileMoneyProvider}
+        onChange={onChange}
+        options={MOBILE_MONEY_PROVIDERS.map((one) => ({ value: one, label: t.pay.providers[one] }))}
+      />
+    </div>
+  );
+}
+
 function problemTextOf(t: Text, problem: PaymentProblem, left: number): string {
   if (problem === 'reference_needed') return t.pay.refNeeded;
   if (problem === 'reference_invalid') return t.pay.refWrong;
   if (problem === 'more_than_left') return fill(t.pay.moreThanLeft, { left: formatShillings(left) });
   if (problem === 'already_paid') return t.pay.alreadyPaid;
   if (problem === 'too_many') return t.pay.tooMany;
+  if (problem === 'provider_needed') return t.pay.providerNeeded;
   return t.pay.amountWrong;
 }
 
@@ -88,6 +108,7 @@ function Pay({ sale, onFinishing, onFinished }: { sale: SaleSnapshot; onFinishin
   const [method, setMethod] = useState<PaymentMethod>('cash');
   const [given, setGiven] = useState('');
   const [reference, setReference] = useState('');
+  const [provider, setProvider] = useState<MobileMoneyProvider | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [sheet, setSheet] = useState<'split' | { approve: ApprovalAction } | null>(null);
@@ -104,7 +125,7 @@ function Pay({ sale, onFinishing, onFinished }: { sale: SaleSnapshot; onFinishin
 
   useEffect(() => {
     setProblem(null);
-  }, [method, given, reference]);
+  }, [method, given, reference, provider]);
 
   const finish = async () => {
     onFinishing(true);
@@ -114,7 +135,9 @@ function Pay({ sale, onFinishing, onFinished }: { sale: SaleSnapshot; onFinishin
     } catch (error) {
       onFinishing(false);
       const code = error instanceof SaleStoreError ? error.code : 'server';
-      setProblem(code === 'approval_needed' ? t.pay.approvalNeeded : code === 'not_paid' ? t.pay.notPaid : t.pay.saveFailed);
+      setProblem(
+        code === 'approval_needed' ? t.pay.approvalNeeded : code === 'not_paid' ? t.pay.notPaid : code === 'discount_reason' ? t.pay.discountReason : t.pay.saveFailed,
+      );
     }
   };
 
@@ -124,13 +147,18 @@ function Pay({ sale, onFinishing, onFinished }: { sale: SaleSnapshot; onFinishin
     setBusy(true);
     setProblem(null);
     try {
+      // A discount needs its reason before anything is taken.
+      if (discountReasonNeeded()) {
+        setProblem(t.pay.discountReason);
+        return;
+      }
       if (left > 0) {
         if (cashIn && short) {
           setProblem(fill(t.pay.notEnough, { amount: formatShillings(left - givenAmount!) }));
           return;
         }
         const amount = cashIn ? (givenAmount ?? left) : left;
-        const result = await addPayment(method, amount, cashIn ? null : reference);
+        const result = await addPayment(method, amount, cashIn ? null : reference, method === 'mobile_money' ? provider : null);
         if (!result.ok) {
           setProblem(problemTextOf(t, result.problem, left));
           return;
@@ -146,7 +174,7 @@ function Pay({ sale, onFinishing, onFinished }: { sale: SaleSnapshot; onFinishin
 
   // After an approval or a part paid, finishing needs nothing more than Finish.
   const ready = left === 0 && needs.length === 0;
-  const methodName = method === 'cash' ? t.pay.methods.cash : t.pay.methods[method];
+  const methodName = method === 'mobile_money' && provider ? t.pay.providers[provider] : t.pay.methods[method];
 
   const tiles = (
     <div role="radiogroup" aria-label={t.pay.how} className="grid grid-cols-2 gap-12">
@@ -188,9 +216,12 @@ function Pay({ sale, onFinishing, onFinished }: { sale: SaleSnapshot; onFinishin
     />
   );
 
+  const swapped = totals.credit > 0 || totals.moneyOut > 0;
   const sums = (
     <Sum>
-      <SumRow label={t.pay.toPay} amount={formatShillings(totals.total)} />
+      <SumRow label={swapped ? t.slip.total : t.pay.toPay} amount={formatShillings(totals.total)} />
+      {swapped && <SumRow label={t.pay.credit} amount={`−${formatShillings(totals.credit + totals.moneyOut)}`} />}
+      {totals.moneyOut > 0 && <SumRow label={t.pay.giveBack} amount={formatShillings(totals.moneyOut)} result />}
       {draft.payments.length > 0 && <SumRow label={t.pay.paidSoFar} amount={formatShillings(totals.paid)} />}
       {left > 0 && cashIn && givenAmount !== null && <SumRow label={t.pay.given} amount={formatShillings(givenAmount)} />}
       {left > 0 && !(cashIn && givenAmount !== null && givenAmount >= left) ? (
@@ -252,7 +283,7 @@ function Pay({ sale, onFinishing, onFinished }: { sale: SaleSnapshot; onFinishin
         {problem && <Notice tone="problem" title={problem} />}
         {needs.map((action) => (
           <Button key={action} variant="secondary" wide onClick={() => setSheet({ approve: action })}>
-            {action === 'reference_used_before' ? t.pay.askManagerRef : t.pay.askManagerDiscount}
+            {action === 'reference_used_before' ? t.pay.askManagerRef : action === 'refund' ? t.pay.askManagerRefund : t.pay.askManagerDiscount}
           </Button>
         ))}
         {used && (
@@ -284,7 +315,7 @@ function Pay({ sale, onFinishing, onFinished }: { sale: SaleSnapshot; onFinishin
         </header>
         {draft.isPractice && <Notice tone="attention" title={t.sell.practiceTitle} detail={t.sell.practiceDetail} />}
         <div className="flex flex-col">
-          <p className="type-body text-muted-foreground">{left < totals.total ? t.pay.leftToPay : t.pay.toPay}</p>
+          <p className="type-body text-muted-foreground">{totals.paid > 0 ? t.pay.leftToPay : swapped ? t.pay.swapDue : t.pay.toPay}</p>
           <p className="type-total break-words text-foreground">TSh {formatShillings(left)}</p>
         </div>
         {wide ? (
@@ -297,6 +328,9 @@ function Pay({ sale, onFinishing, onFinished }: { sale: SaleSnapshot; onFinishin
             onChange={(next) => (next === ('split' as PaymentMethod) ? setSheet('split') : setMethod(next))}
             options={[...METHODS.map((one) => ({ value: one, label: t.pay.short[one] })), { value: 'split' as PaymentMethod, label: t.pay.split }]}
           />
+        )}
+        {left > 0 && method === 'mobile_money' && (
+          <NetworkChoice value={provider} onChange={setProvider} />
         )}
         {left > 0 && cashIn && (
           <div className="flex flex-col gap-8">
@@ -366,6 +400,7 @@ function SplitSheet({ open, left, onClose }: { open: boolean; left: number; onCl
   const [method, setMethod] = useState<PaymentMethod>('cash');
   const [amount, setAmount] = useState('');
   const [reference, setReference] = useState('');
+  const [provider, setProvider] = useState<MobileMoneyProvider | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
@@ -385,7 +420,11 @@ function SplitSheet({ open, left, onClose }: { open: boolean; left: number; onCl
     }
     setBusy(true);
     try {
-      const result = await addPayment(method, value, method === 'cash' ? null : reference);
+      if (discountReasonNeeded()) {
+        setProblem(t.pay.discountReason);
+        return;
+      }
+      const result = await addPayment(method, value, method === 'cash' ? null : reference, method === 'mobile_money' ? provider : null);
       if (!result.ok) {
         setProblem(problemTextOf(t, result.problem, left));
         return;
@@ -425,6 +464,7 @@ function SplitSheet({ open, left, onClose }: { open: boolean; left: number; onCl
         }}
       >
         <Chips label={t.pay.how} className="flex-wrap" value={method} onChange={setMethod} options={METHODS.map((one) => ({ value: one, label: t.pay.methods[one] }))} />
+        {method === 'mobile_money' && <NetworkChoice value={provider} onChange={setProvider} />}
         <TextField label={t.split.amount} inputMode="numeric" autoFocus value={amount} onChange={(event) => setAmount(event.target.value)} />
         {method !== 'cash' && (
           <TextField
@@ -520,6 +560,67 @@ function Done({ current, finished }: { current: CurrentBusiness; finished: Finis
         </aside>
       )}
       <div className="flex flex-col gap-12 bg-card px-16 pt-12 pb-24 lg:hidden [&>*]:w-full">{actions}</div>
+    </div>
+  );
+}
+
+/** A swap is finished: what the customer gets back, or that it is paid, and one slip with the return above the new sale. */
+function SwapDone({ current, finished }: { current: CurrentBusiness; finished: Finished & { swap: NonNullable<Finished['swap']> } }) {
+  const { t, language } = useText();
+  const navigate = useNavigate();
+  const { products } = useProducts();
+  const words = returnSlipWordsOf(t, language);
+  const units = useMemo(() => {
+    const map = new Map<string, BaseUnit>();
+    for (const product of products ?? []) for (const variant of product.variants) map.set(variant.id, product.baseUnit);
+    return map;
+  }, [products]);
+  const slip = useMemo(() => swapSlipOf(finished, current.name, (id) => units.get(id)), [finished, current.name, units]);
+  const back = finished.swap.ret.refunds.reduce((a, b) => a + b.amount, 0);
+  useEffect(() => {
+    void printSlip(slip, words);
+  }, []);
+  useScanner((code) => void navigate('/sell', { state: { scan: code } }));
+  const send = async (format: 'png' | 'pdf') => {
+    try {
+      const outcome = await shareSlip(slip, words, format);
+      if (outcome === 'shared') say(t.done.shared);
+      if (outcome === 'downloaded') say(t.done.downloaded);
+    } catch {
+      say(t.done.shareFailed);
+    }
+  };
+  const amount = back > 0 ? back : finished.sale.change > 0 ? finished.sale.change : finished.sale.total - (finished.sale.credit?.amount ?? 0);
+  return (
+    <div className="flex min-h-dvh flex-col bg-background lg:h-dvh lg:flex-row">
+      <PatternBand size="slim" className="lg:hidden" />
+      <main className="flex flex-1 flex-col justify-center gap-24 p-16 lg:px-64">
+        <div className="flex flex-col items-start gap-12">
+          <Badge tone="paid">{t.done.swapDone}</Badge>
+          <h1 className="type-section text-foreground">{back > 0 ? t.done.giveBack : finished.sale.change > 0 ? t.done.giveChange : t.done.paidInFull}</h1>
+          <p className="type-total break-words text-foreground">TSh {formatShillings(amount)}</p>
+          <p className="type-body text-muted-foreground">{t.done.nextHint}</p>
+        </div>
+        <div className="flex flex-col gap-12 md:flex-row md:flex-wrap">
+          <Button variant="secondary" onClick={() => void send('png')}>
+            <Send size={20} aria-hidden />
+            {t.done.send}
+          </Button>
+          <Button variant="secondary" onClick={() => void send('pdf')}>
+            <Printer size={20} aria-hidden />
+            {t.done.sendPdf}
+          </Button>
+          <Button variant="primary" onClick={() => void navigate('/sell')}>
+            {t.done.next}
+          </Button>
+        </div>
+        <div className="lg:hidden">
+          <ReturnSlipView slip={slip} />
+        </div>
+      </main>
+      <aside className="hidden w-1/2 max-w-[640px] shrink-0 items-center justify-center overflow-y-auto bg-muted p-40 lg:flex">
+        <ReturnSlipView slip={slip} />
+      </aside>
     </div>
   );
 }

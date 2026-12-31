@@ -24,7 +24,7 @@
  *
  * Kept in the IndexedDB database `jumlisha-device`.
  */
-import { normalisePhone, type DeviceKey, type Me, type Role } from '@jumlisha/shared';
+import { normalisePhone, type DeviceKey, type Me, type Role, type SealedDeviceKey } from '@jumlisha/shared';
 import { deviceId } from '../screens/api';
 import { done, openDatabase, result } from './idb';
 import { ask, onServerAnswer } from './server';
@@ -381,24 +381,47 @@ function readLogin(login: string): { email: string | null; phone: string | null 
   return { email: null, phone: normalisePhone(trimmed) };
 }
 
-/** After an online approval: the approver is a manager or owner of `businessId`, with this DeviceKey. */
-export async function rememberApprover(deviceKey: DeviceKey, login: string, businessId: string, password: string): Promise<void> {
+/**
+ * After an online approval: the approver is a manager or owner of `businessId`. Their key for this
+ * device came sealed by the server under their password (SealedDeviceKey): AES-256-GCM under
+ * PBKDF2-SHA-256(password, salt, 600,000 rounds), `data` = ciphertext then tag. It is opened with the
+ * password just typed, which proves both, and kept in that same seal: the same rounds and cipher as
+ * the device's own seals. The raw key is never kept outside a seal.
+ */
+export async function rememberApprover(
+  sealedKey: SealedDeviceKey, login: string, businessId: string, password: string,
+  /** The approver's roles when known (they are the signed-in person); else what was kept, or manager. */
+  known?: Role[],
+): Promise<void> {
   try {
-    const bytes = readDeviceKey(deviceKey, deviceKey.personId);
-    if (!bytes) return;
-    const held = await read<Seal>('key', [businessId, deviceKey.personId]);
-    const contact = readLogin(login);
-    const roles: Role[] = held && managing(held.roles) ? held.roles : ['manager'];
-    const salt = crypto.getRandomValues(new Uint8Array(16));
+    if (!sealedKey || sealedKey.deviceId !== deviceId() || typeof sealedKey.personId !== 'string') return;
+    const salt = fromBase64url(sealedKey.salt);
+    const iv = fromBase64url(sealedKey.iv);
+    const data = fromBase64url(sealedKey.data);
+    if (salt.length !== 16 || iv.length !== 12 || data.length !== 32 + 16) return;
     const key = await aesKey(password, salt, PBKDF2_ROUNDS);
-    const seal = await sealWith(key, salt, bytes, {
+    // Refuses a wrong password or a damaged seal. The opened bytes are only checked, not kept.
+    const bytes = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: iv as BufferSource }, key, data as BufferSource));
+    if (bytes.length !== 32) return;
+    bytes.fill(0);
+    const held = await read<Seal>('key', [businessId, sealedKey.personId]);
+    const contact = readLogin(login);
+    const roles: Role[] = known && managing(known) ? known : held && managing(held.roles) ? held.roles : ['manager'];
+    const seal: Seal = {
       businessId,
-      personId: deviceKey.personId,
+      personId: sealedKey.personId,
       email: held?.email ?? contact.email,
       phone: held?.phone ?? contact.phone,
       roles,
       approver: true,
-    });
+      salt,
+      rounds: PBKDF2_ROUNDS,
+      iv,
+      sealed: data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer,
+      onlineAt: Date.now(),
+      wrongTries: 0,
+      ...(held?.endsAt !== undefined ? { endsAt: held.endsAt } : {}),
+    };
     await write('key', seal);
   } catch {
     // Offline approval by this person will not be offered.

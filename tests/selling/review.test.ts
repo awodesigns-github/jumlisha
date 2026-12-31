@@ -144,7 +144,7 @@ test('an offline approval on a device the business removed is refused', async ()
   const cashierThere = await seat(await signInOn(removable.deviceId, team.cashier), removable);
   const key = await deviceKey(managerThere);
   const sale = makeSale(cashierThere, { lines: [{ product: item }], saleDiscount: 500 });
-  sale.approvals = [offlineApproval(key, sale.id, 'discount_above_limit')];
+  sale.approvals = [offlineApproval(key, sale.id, 'discount_above_limit', 500)];
   await admin.query('update device set removed_at = now() where id = $1 and business_id = $2', [removable.deviceId, businessId]);
   try {
     const answer = await send(cashierThere, sale);

@@ -1,5 +1,5 @@
-import { can, formatShillings, percentOf, readBarcode, type ApprovalAction, type Category, type CurrentBusiness, type Me, type Product } from '@jumlisha/shared';
-import { Home, Lock, LogOut, Menu, Package, Pause, Settings, Tag, Trash2, Inbox } from 'lucide-react';
+import { can, DISCOUNT_REASONS, formatShillings, percentOf, readBarcode, type ApprovalAction, type Category, type CurrentBusiness, type DiscountReason, type Me, type Product } from '@jumlisha/shared';
+import { Home, Lock, LogOut, Menu, Package, Pause, RotateCcw, Settings, Tag, Trash2, Inbox, Wallet } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router';
 import { VirtuosoGrid } from 'react-virtuoso';
@@ -19,10 +19,12 @@ import { say } from '../ui/toast';
 import { useScanner } from '../devices/scanner';
 import { findOnDevice } from '../offline/products-copy';
 import {
-  addItem, approvalsNeeded, parkSale, removeLine, resumeParked, setLineDiscount, setQuantity, setSaleDiscount, startSale, useSaleStore,
+  addItem, approvalsNeeded, cancelSwap, parkSale, removeLine, resumeParked, setLineDiscount, setQuantity, setDiscountReason, setSaleDiscount, startSale, useSaleStore,
   type Draft, type ItemToAdd, type SaleSnapshot, type Totals,
 } from '../offline/sale-store';
 import { checkStorage } from '../offline/storage';
+import { returnTotalOf } from '../offline/day-store';
+import { CashSheet } from './close';
 import { SignedIn } from './home';
 import { NotAllowed } from './not-allowed';
 import { optionText, shellOf } from './product-parts';
@@ -56,6 +58,7 @@ type Open =
   | { kind: 'sum' }
   | { kind: 'menu' }
   | { kind: 'device' }
+  | { kind: 'cash' }
   | null;
 
 type Found = { kind: 'not_found'; code: string } | { kind: 'invalid' } | { kind: 'problem'; problem: ScanProblemKind } | null;
@@ -207,7 +210,7 @@ function Sell({ me, current, sale }: { me: Me; current: CurrentBusiness; sale: S
       onPark={() => setOpen({ kind: 'park' })}
       onDiscount={() => setOpen({ kind: 'discount', lineId: null })}
       onPay={pay}
-      canPark={draft.lines.length > 0 || sale.parked.length > 0}
+      canPark={!draft.swap && (draft.lines.length > 0 || sale.parked.length > 0)}
     />
   );
 
@@ -235,6 +238,26 @@ function Sell({ me, current, sale }: { me: Me; current: CurrentBusiness; sale: S
               {t.sell.practiceDetail}{' '}
               <TextButton className="type-small inline" onClick={() => startSale()}>
                 {t.sell.practiceEnd}
+              </TextButton>
+            </>
+          }
+        />
+      )}
+      {draft.swap && (
+        <Notice
+          tone="attention"
+          title={fill(t.sell.swapTitle, { sale: fill(t.slip.sale, { n: draft.swap.sale.number }) })}
+          detail={
+            <>
+              {fill(t.sell.swapDetail, { amount: formatShillings(returnTotalOf(draft.swap)) })}{' '}
+              <TextButton
+                className="type-small inline"
+                onClick={() => {
+                  cancelSwap();
+                  say(t.sell.swapCancelled);
+                }}
+              >
+                {t.sell.swapCancel}
               </TextButton>
             </>
           }
@@ -370,7 +393,7 @@ function Sell({ me, current, sale }: { me: Me; current: CurrentBusiness; sale: S
         <div className="dark -mx-16 flex shrink-0 items-center gap-12 rounded-t-round bg-panel px-16 py-12 text-foreground lg:hidden">
           <button type="button" className="flex min-w-0 flex-1 flex-col items-start text-left" onClick={() => setOpen({ kind: 'sum' })}>
             <span className="type-small text-muted-foreground">{draft.lines.length ? itemsText(t, itemCount(draft)) : t.sell.emptyTitle}</span>
-            <span className="type-amount-large">{formatShillings(totals?.total ?? 0)}</span>
+            <span className="type-amount-large">{formatShillings(totals?.due ?? 0)}</span>
           </button>
           <Button variant="primary" className="h-control-large px-40" disabled={draft.lines.length === 0} onClick={pay}>
             {t.sell.pay}
@@ -456,7 +479,14 @@ function Sell({ me, current, sale }: { me: Me; current: CurrentBusiness; sale: S
               onClick={() => setOpen({ kind: 'device' })}
             />
           )}
-          <CardRow icon={<Settings size={24} aria-hidden />} title={t.settings.title} detail={t.settings.homeDetail} end={<RowArrow />} onClick={() => void navigate('/settings')} />
+          {can(current.roles, 'start_return') && (
+            <CardRow icon={<RotateCcw size={24} aria-hidden />} title={t.sell.returnRow} detail={t.home.returnDetail} end={<RowArrow />} onClick={() => void navigate('/returns/new')} />
+          )}
+          {!sale.shiftCounted && (
+            <CardRow icon={<Wallet size={24} aria-hidden />} title={t.sell.cashRow} end={<RowArrow />} onClick={() => setOpen({ kind: 'cash' })} />
+          )}
+          <CardRow icon={<Lock size={24} aria-hidden />} title={t.sell.closeRow} detail={t.home.closeDetail} end={<RowArrow />} onClick={() => void navigate('/shift/close')} />
+          <CardRow icon={<Settings size={24} aria-hidden />} title={t.nav.more} detail={t.home.moreDetail} end={<RowArrow />} onClick={() => void navigate('/more')} />
           <CardRow icon={<Home size={24} aria-hidden />} title={t.common.home} end={<RowArrow />} onClick={() => void navigate('/')} />
           <CardRow
             icon={<Lock size={24} aria-hidden />}
@@ -480,6 +510,7 @@ function Sell({ me, current, sale }: { me: Me; current: CurrentBusiness; sale: S
         </CardList>
       </Sheet>
       <DeviceSalesSheet open={open?.kind === 'device'} waiting={sale.waiting} onClose={() => setOpen(null)} />
+      <CashSheet open={open?.kind === 'cash'} tillNumber={sale.till?.number ?? 1} onClose={() => setOpen(null)} />
     </div>
   );
 }
@@ -582,7 +613,17 @@ function SumPanel({ t, draft, totals, openLine, setOpenLine, baseUnitOf, checkSh
                     <SumRow label={t.slip.discount} amount={`−${formatShillings(totals.saleDiscount)}`} />
                   </>
                 )}
-                <SumRow label={t.slip.total} amount={formatShillings(totals?.total ?? 0)} result />
+                <SumRow label={t.slip.total} amount={formatShillings(totals?.total ?? 0)} result={!totals?.credit && !totals?.moneyOut} />
+                {totals && (totals.credit > 0 || totals.moneyOut > 0) && (
+                  <>
+                    <SumRow label={t.pay.credit} amount={`−${formatShillings(totals.credit + totals.moneyOut)}`} />
+                    {totals.moneyOut > 0 ? (
+                      <SumRow label={t.pay.giveBack} amount={formatShillings(totals.moneyOut)} result />
+                    ) : (
+                      <SumRow label={t.pay.swapDue} amount={formatShillings(totals.due)} result />
+                    )}
+                  </>
+                )}
               </Sum>
             </div>
           </>
@@ -599,7 +640,7 @@ function SumPanel({ t, draft, totals, openLine, setOpenLine, baseUnitOf, checkSh
             {t.sell.discount}
           </Button>
         </div>
-        <PayButton label={t.sell.pay} amount={`TSh ${formatShillings(totals?.total ?? 0)}`} disabled={draft.lines.length === 0} onClick={onPay} />
+        <PayButton label={t.sell.pay} amount={`TSh ${formatShillings(totals?.due ?? 0)}`} disabled={draft.lines.length === 0} onClick={onPay} />
       </div>
     </div>
   );
@@ -815,6 +856,9 @@ function DiscountSheet({ current, draft, totals, lineId, onClose, onGiven }: {
   const [mode, setMode] = useState<'amount' | 'percent'>('amount');
   const [typed, setTyped] = useState(before > 0 ? String(before) : '');
   const [tried, setTried] = useState(false);
+  // One reason for the whole sale's discounts, kept with the sale.
+  const [reason, setReason] = useState<DiscountReason | null>(draft.discountReason ?? null);
+  const [note, setNote] = useState(draft.discountNote ?? '');
   if (!totals || (lineId && !line)) return null;
 
   // What the discount is taken from: the line before any discount, or the lines after their own.
@@ -828,12 +872,16 @@ function DiscountSheet({ current, draft, totals, lineId, onClose, onGiven }: {
   const over = limit !== null && amount !== null && amount > limit;
   const after = totals.total + before - (amount ?? 0);
 
+  const reasonMissing = amount !== null && amount > 0 && !reason;
+  const noteMissing = amount !== null && amount > 0 && reason === 'other' && !note.trim();
   const give = () => {
     setTried(true);
-    if (amount === null || tooMuch) return;
+    if (amount === null || tooMuch || reasonMissing || noteMissing) return;
+    const was = { reason: draft.discountReason ?? null, note: draft.discountNote ?? null };
     try {
       if (line) setLineDiscount(line.id, amount);
       else setSaleDiscount(amount);
+      if (amount > 0 || others > 0) setDiscountReason(reason, reason === 'other' ? note.trim().slice(0, 200) : null);
     } catch {
       return;
     }
@@ -841,6 +889,7 @@ function DiscountSheet({ current, draft, totals, lineId, onClose, onGiven }: {
       try {
         if (line) setLineDiscount(line.id, before);
         else setSaleDiscount(before);
+        setDiscountReason(was.reason, was.note);
       } catch {
         // The sale changed meanwhile; nothing to put back.
       }
@@ -897,6 +946,26 @@ function DiscountSheet({ current, draft, totals, lineId, onClose, onGiven }: {
           hint={limit !== null ? fill(over ? t.discount.overLimit : t.discount.limit, { limit: formatShillings(limit) }) : undefined}
           error={tried && (amount === null || tooMuch) ? (tooMuch ? t.discount.tooMuch : mode === 'amount' ? t.discount.wrong : t.discount.percentWrong) : undefined}
         />
+        <div className="flex flex-col gap-8">
+          <p className="type-strong text-foreground">{t.discount.reason}</p>
+          <Chips
+            label={t.discount.reason}
+            // Nothing chosen yet matches no option.
+            value={(reason ?? '') as DiscountReason}
+            onChange={setReason}
+            options={DISCOUNT_REASONS.map((value) => ({ value, label: t.discount.reasons[value] }))}
+          />
+          {tried && reasonMissing && <p className="type-small text-problem-text">{t.discount.reasonNeeded}</p>}
+        </div>
+        {reason === 'other' && (
+          <TextField
+            label={t.discount.note}
+            maxLength={200}
+            value={note}
+            onChange={(event) => setNote(event.target.value)}
+            error={tried && noteMissing ? t.discount.noteNeeded : undefined}
+          />
+        )}
         <Sum>
           <SumRow label={t.discount.after} amount={formatShillings(Math.max(0, after))} result />
         </Sum>

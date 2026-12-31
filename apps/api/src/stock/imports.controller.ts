@@ -85,7 +85,7 @@ function readCells(value: unknown): Cells {
 }
 
 /** A cell of a download: a text that starts with = + - @, a tab or a return cannot run as a formula. */
-function csvText(value: string): string {
+export function csvText(value: string): string {
   const safe = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
   return `"${safe.replace(/"/g, '""')}"`;
 }

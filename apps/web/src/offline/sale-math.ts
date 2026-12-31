@@ -7,11 +7,16 @@
  * - The sale discount is shared over the lines' totals after their own discounts, with
  *   shareDiscount. A line's `discount` sent to the server is its own discount plus its share.
  * - Payments must equal the total. Only cash may be more, and the difference is the change.
+ * - A swap (phase 5, decision 3) is a return plus this sale. The return's value pays for the sale
+ *   first, as `credit`, up to its total; payments cover only total − credit, and what the return is
+ *   worth beyond the total goes back to the customer as money out, which needs 'refund' approved.
  */
 import {
+  DISCOUNT_REASONS, MOBILE_MONEY_PROVIDERS, type DiscountReason, type MobileMoneyProvider,
   type Approval, type ApprovalAction, type ParkedSale, type Payment, type PaymentMethod, type Product, type Role, type Sale,
   type SaleLine, type Variant, lineTotal, percentOf, pricedPer, shareDiscount,
 } from '@jumlisha/shared';
+import { type ReturnDraft, returnTotalOf, withoutRefundApproval } from './return-math';
 
 export interface DraftLine {
   id: string;
@@ -42,6 +47,8 @@ export interface DraftPayment extends Payment {
   usedBefore: { tillNumber: number; saleNumber: number } | null;
   /** The server answered the check. False means only this device was asked. */
   checkedOnline: boolean;
+  /** Mobile money only: the network (Figma 4.2). Null for other methods. */
+  provider?: MobileMoneyProvider | null;
 }
 
 /** The open sale. Kept on the device as it changes, so a closed app brings it back. */
@@ -57,10 +64,19 @@ export interface Draft {
   lines: DraftLine[];
   /** Before it is shared over the lines. */
   saleDiscount: number;
+  /** Why there is a discount: needed whenever any is given (line or sale). Left out by older drafts. */
+  discountReason?: DiscountReason | null;
+  /** Needed with 'other', at most 200 characters. */
+  discountNote?: string | null;
   payments: DraftPayment[];
   approvals: Approval[];
   /** The parked sale it came from, if any. */
   parkedSaleId: string | null;
+  /**
+   * A swap: the return that pays for this sale in part. Saved with the sale in one transaction by
+   * finishSwap. Left out by drafts kept before phase 5.
+   */
+  swap?: ReturnDraft | null;
 }
 
 export interface LineSums {
@@ -84,13 +100,19 @@ export interface Totals {
   /** Every discount: lineDiscounts + saleDiscount. */
   discount: number;
   total: number;
+  /** A swap: the part of the total the return pays. 0 otherwise. */
+  credit: number;
+  /** What the payments must cover: total − credit. */
+  due: number;
+  /** A swap: what the return is worth beyond the total, given back to the customer. 0 otherwise. */
+  moneyOut: number;
   paid: number;
   cashPaid: number;
   /** Still to pay, never below 0. */
   left: number;
-  /** Cash taken minus the cash part of the total. */
+  /** Cash taken minus the cash part of what is due. */
   change: number;
-  /** Payments cover the total, and only cash is more. */
+  /** Payments cover what is due, and only cash is more. */
   isPaid: boolean;
 }
 
@@ -102,9 +124,12 @@ export function emptyDraft(at: { businessId: string; personId: string; tillId: s
     isPractice,
     lines: [],
     saleDiscount: 0,
+    discountReason: null,
+    discountNote: null,
     payments: [],
     approvals: [],
     parkedSaleId: null,
+    swap: null,
   };
 }
 
@@ -129,10 +154,13 @@ export function totalsOf(draft: Draft): Totals {
   const subtotal = gross.reduce((a, b) => a + b, 0);
   const total = lines.reduce((a, b) => a + b.total, 0);
   const lineDiscounts = draft.lines.reduce((a, b) => a + b.ownDiscount, 0);
+  const returned = draft.swap ? returnTotalOf(draft.swap) : 0;
+  const credit = Math.min(returned, total);
+  const due = total - credit;
   const paid = draft.payments.reduce((a, b) => a + b.amount, 0);
   const cashPaid = draft.payments.filter((one) => one.method === 'cash').reduce((a, b) => a + b.amount, 0);
   const notCash = paid - cashPaid;
-  const isPaid = draft.lines.length > 0 && paid >= total && notCash <= total;
+  const isPaid = draft.lines.length > 0 && paid >= due && notCash <= due;
   return {
     lines,
     subtotal,
@@ -140,12 +168,44 @@ export function totalsOf(draft: Draft): Totals {
     saleDiscount: draft.saleDiscount,
     discount: lineDiscounts + draft.saleDiscount,
     total,
+    credit,
+    due,
+    moneyOut: returned - credit,
     paid,
     cashPaid,
-    left: Math.max(0, total - paid),
-    change: isPaid ? paid - total : 0,
+    left: Math.max(0, due - paid),
+    change: isPaid ? paid - due : 0,
     isPaid,
   };
+}
+
+/**
+ * The amount an approval of `action` on this draft is bound to (security review, phase 5): the
+ * sale's whole discount; the payments whose reference was used before or twice; the money a swap
+ * gives back. An approval whose amount is no longer this does not count, and is asked again.
+ */
+export function approvalAmountOf(draft: Draft, action: ApprovalAction, totals = totalsOf(draft)): number {
+  switch (action) {
+    case 'discount_above_limit':
+      return totals.discount;
+    case 'reference_used_before': {
+      const references = draft.payments.flatMap((one) => (one.reference ? [one.reference] : []));
+      const used = new Set([
+        ...references.filter((one, i) => references.indexOf(one) !== i),
+        ...draft.payments.flatMap((one) => (one.reference && one.usedBefore ? [one.reference] : [])),
+      ]);
+      return draft.payments.filter((one) => one.reference && used.has(one.reference)).reduce((a, b) => a + b.amount, 0);
+    }
+    case 'refund':
+      return totals.moneyOut;
+    case 'close_shift':
+      return 0;
+  }
+}
+
+/** The approvals of this draft that still hold: each for the amount it would be asked for now. */
+function heldApprovals(draft: Draft, totals: Totals): Approval[] {
+  return draft.approvals.filter((one) => one.amount === approvalAmountOf(draft, one.action, totals));
 }
 
 /**
@@ -155,8 +215,9 @@ export function totalsOf(draft: Draft): Totals {
  */
 export function approvalsNeeded(draft: Draft, roles: readonly Role[], discountLimitPercent: number | null): ApprovalAction[] {
   const needed: ApprovalAction[] = [];
-  const has = (action: ApprovalAction) => draft.approvals.some((one) => one.action === action);
   const totals = totalsOf(draft);
+  const held = heldApprovals(draft, totals);
+  const has = (action: ApprovalAction) => held.some((one) => one.action === action);
   const unlimited = roles.includes('manager') || roles.includes('owner') || discountLimitPercent === null;
   if (!unlimited && totals.discount > percentOf(totals.subtotal, discountLimitPercent) && !has('discount_above_limit')) {
     needed.push('discount_above_limit');
@@ -166,14 +227,23 @@ export function approvalsNeeded(draft: Draft, roles: readonly Role[], discountLi
   if (!draft.isPractice && (twice || draft.payments.some((one) => one.usedBefore)) && !has('reference_used_before')) {
     needed.push('reference_used_before');
   }
+  // A swap needs a manager or owner only when money goes out.
+  if (draft.swap && totals.moneyOut > 0 && !draft.swap.approvals.some((one) => one.action === 'refund' && one.amount === totals.moneyOut)) needed.push('refund');
   return needed;
 }
 
 // ---- Changing the open sale. Each returns a new draft. ----
 
-/** Approvals of a discount no longer hold once the lines or discounts change. */
+/**
+ * Approvals of a discount no longer hold once the lines or discounts change. Nor does a swap's
+ * refund approval: the money going out depends on the total.
+ */
 function withoutDiscountApproval(draft: Draft): Draft {
-  return { ...draft, approvals: draft.approvals.filter((one) => one.action !== 'discount_above_limit') };
+  return {
+    ...draft,
+    approvals: draft.approvals.filter((one) => one.action !== 'discount_above_limit'),
+    ...(draft.swap ? { swap: withoutRefundApproval(draft.swap) } : {}),
+  };
 }
 
 function whole(value: number, what: string, min = 0): void {
@@ -256,20 +326,46 @@ export function setSaleDiscount(draft: Draft, discount: number): Draft {
   return next;
 }
 
+/**
+ * Why the sale has a discount, and a note (needed with 'other'). Does not touch approvals: the
+ * discount's amount is what an approval is bound to. Throws RangeError for a reason not in
+ * DISCOUNT_REASONS or a note over 200 characters.
+ */
+export function setDiscountReason(draft: Draft, reason: DiscountReason | null, note: string | null = null): Draft {
+  if (reason !== null && !DISCOUNT_REASONS.includes(reason)) throw new RangeError('No such discount reason');
+  const text = note?.trim() || null;
+  if (text && text.length > 200) throw new RangeError('The note is longer than 200 characters');
+  return { ...draft, discountReason: reason, discountNote: text };
+}
+
+/** 'reason_needed' when a discount is given without a reason, 'note_needed' for 'other' without a note. */
+export function discountReasonProblem(draft: Draft, totals = totalsOf(draft)): 'reason_needed' | 'note_needed' | null {
+  if (totals.discount === 0) return null;
+  if (!draft.discountReason) return 'reason_needed';
+  if (draft.discountReason === 'other' && !draft.discountNote) return 'note_needed';
+  return null;
+}
+
 /** Upper case without spaces, as the server keeps it, so "qk12 ab34" and "QK12AB34" are one reference. */
 export function normalReference(value: string): string | null {
   const normal = value.replace(/\s+/g, '').toUpperCase();
   return normal !== '' && normal.length <= 60 && /^[A-Z0-9._\-/#]+$/.test(normal) ? normal : null;
 }
 
-export type PaymentProblem = 'amount' | 'reference_needed' | 'reference_invalid' | 'more_than_left' | 'already_paid' | 'too_many';
+export type PaymentProblem =
+  | 'amount' | 'reference_needed' | 'reference_invalid' | 'more_than_left' | 'already_paid' | 'too_many'
+  /** Mobile money needs its network (MOBILE_MONEY_PROVIDERS). */
+  | 'provider_needed';
 
 /**
  * Checks a payment before it is added. Cash may be more than what is left (the rest is change);
  * mobile money, card and bank may not, and need a reference.
  */
-export function paymentProblem(draft: Draft, method: PaymentMethod, amount: number, reference: string | null): PaymentProblem | null {
+export function paymentProblem(
+  draft: Draft, method: PaymentMethod, amount: number, reference: string | null, provider: MobileMoneyProvider | null = null,
+): PaymentProblem | null {
   if (!Number.isSafeInteger(amount) || amount < 1) return 'amount';
+  if (method === 'mobile_money' && !(provider && MOBILE_MONEY_PROVIDERS.includes(provider))) return 'provider_needed';
   if (draft.payments.length >= 10) return 'too_many';
   const totals = totalsOf(draft);
   if (totals.left === 0) return 'already_paid';
@@ -294,8 +390,17 @@ export function removePayment(draft: Draft, paymentId: string): Draft {
   };
 }
 
+/** A 'refund' approval on a swap belongs to its return; every other approval to the sale. */
 export function withApproval(draft: Draft, approval: Approval): Draft {
+  if (approval.action === 'refund' && draft.swap) {
+    return { ...draft, swap: { ...draft.swap, approvals: [...draft.swap.approvals.filter((one) => one.action !== 'refund'), approval] } };
+  }
   return { ...draft, approvals: [...draft.approvals.filter((one) => one.action !== approval.action), approval] };
+}
+
+/** The id an approval of `action` on this draft is signed for: the swap's return for 'refund', else the sale. */
+export function approvalTargetOf(draft: Draft, action: ApprovalAction): string {
+  return action === 'refund' && draft.swap ? draft.swap.id : draft.id;
 }
 
 // ---- What is sent ----
@@ -329,10 +434,18 @@ export function saleOf(draft: Draft, shiftId: string, number: number, deviceTime
     lines: linesOf(draft, totals),
     saleDiscount: draft.saleDiscount,
     total: totals.total,
-    payments: draft.payments.map(({ id, method, amount, reference }) => ({ id, method, amount, reference })),
+    // The reason only with a discount: the server refuses one without.
+    discountReason: totals.discount > 0 ? (draft.discountReason ?? null) : null,
+    discountNote: totals.discount > 0 && draft.discountReason ? (draft.discountNote ?? null) : null,
+    payments: draft.payments.map(({ id, method, amount, reference, provider }) => ({
+      id, method, amount, reference, provider: method === 'mobile_money' ? (provider ?? null) : null,
+    })),
     change: totals.change,
-    approvals: draft.approvals.map(({ id, action, approvedBy, method, token }) => ({ id, action, approvedBy, method, token })),
+    // Only approvals that still hold for their amount are sent.
+    approvals: heldApprovals(draft, totals).map(({ id, action, amount, approvedBy, method, token }) => ({ id, action, amount, approvedBy, method, token })),
     parkedSaleId: draft.parkedSaleId,
+    // Sent only on a swap, so a plain sale stays as phase 3 sent it.
+    ...(draft.swap ? { credit: { returnId: draft.swap.id, amount: totals.credit } } : {}),
   };
 }
 

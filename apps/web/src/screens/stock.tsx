@@ -3,7 +3,7 @@
  * 7.1, 7.6, 7.7 and "Stock on a laptop". Stock left comes from the device (offline/stock.ts), so it
  * shows without internet. Receiving and correcting need internet; a count does not.
  */
-import { can, formatShillings, readBarcode, type Category, type CurrentBusiness, type Me, type StockMovement } from '@jumlisha/shared';
+import { can, formatShillings, readBarcode, type Category, type CurrentBusiness, type Me, type StockMovement, type StockSummary } from '@jumlisha/shared';
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { Virtuoso } from 'react-virtuoso';
@@ -255,6 +255,7 @@ function OneItem({ frame, row, mayChange, mayEdit, onBack, onCorrect }: { frame:
   const { t, language } = useText();
   const navigate = useNavigate();
   const [movements, setMovements] = useState<StockMovement[] | null>(null);
+  const [summary, setSummary] = useState<StockSummary | null>(null);
   const [failure, setFailure] = useState<ApiFailure | null>(null);
   const { product, variant } = row;
 
@@ -266,6 +267,12 @@ function OneItem({ frame, row, mayChange, mayEdit, onBack, onCorrect }: { frame:
       .movements(variant.id)
       .then((list) => live && setMovements(list))
       .catch((error: unknown) => live && setFailure(asFailure(error)));
+    // 7.6: what went in and out over 30 days, by reason. Quietly left out when it cannot be read.
+    setSummary(null);
+    api
+      .stockSummary(variant.id)
+      .then((next) => live && setSummary(next))
+      .catch(() => undefined);
     return () => {
       live = false;
     };
@@ -285,6 +292,18 @@ function OneItem({ frame, row, mayChange, mayEdit, onBack, onCorrect }: { frame:
           <SumRow label={t.stock.leftNow} amount={amountText(t, product.baseUnit, row.left)} result />
         </Sum>
         {row.checkShelf && <Notice tone="attention" title={t.stock.checkNote} detail={t.stock.checkShelf} />}
+        {summary && summary.byReason.some((one) => one.quantity !== 0) && (
+          <>
+            <h2 className="type-card text-foreground">{fill(t.stock.byReason, { days: summary.days })}</h2>
+            <Sum>
+              {summary.byReason
+                .filter((one) => one.quantity !== 0)
+                .map((one) => (
+                  <SumRow key={one.reason} label={t.stock.reasons[one.reason]} amount={signedAmount(t, product.baseUnit, one.quantity)} />
+                ))}
+            </Sum>
+          </>
+        )}
         <h2 className="type-card text-foreground">{t.stock.latest}</h2>
         {failure && (failure.code === 'offline' ? <p className="type-small text-muted-foreground">{t.stock.changesOffline}</p> : <ErrorNotice failure={failure} />)}
         {movements && movements.length === 0 && <p className="type-body text-muted-foreground">{t.stock.noChanges}</p>}

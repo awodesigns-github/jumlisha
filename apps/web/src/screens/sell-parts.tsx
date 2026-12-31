@@ -1,5 +1,5 @@
 import { can, formatShillings, type ApprovalAction, type BaseUnit, type CurrentBusiness, type Product, type Sale, type Variant } from '@jumlisha/shared';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Button } from '../ui/button';
 import { Sheet } from '../ui/dialog';
 import { PasswordField, TextField } from '../ui/field';
@@ -10,7 +10,7 @@ import { clock, fill, useText } from '../ui/text';
 import type { Text } from '../ui/text/en';
 import { useOnline } from '../offline/server';
 import { askApproval, saleNumberText, setAsideList, stockLeft, type ApprovalResult, type DraftLine, type SetAside } from '../offline/sale-store';
-import type { SlipWords } from '../devices/slip';
+import type { ReturnSlipWords, SlipWords } from '../devices/slip';
 
 /** The words the slip module draws with, from the text file of the language shown. */
 export function slipWordsOf(t: Text, language: 'en' | 'sw'): SlipWords {
@@ -27,6 +27,23 @@ export function slipWordsOf(t: Text, language: 'en' | 'sw'): SlipWords {
     kg: t.slip.kg,
     litre: t.slip.litre,
     locale: language === 'sw' ? 'sw-TZ' : 'en-TZ',
+    tin: t.slip.tin,
+  };
+}
+
+/** The words of a return or swap slip as well (phase 5). */
+export function returnSlipWordsOf(t: Text, language: 'en' | 'sw'): ReturnSlipWords {
+  return {
+    ...slipWordsOf(t, language),
+    returnTitle: t.slip.returnTitle,
+    fromSale: t.slip.fromSale,
+    reason: t.slip.reason,
+    shelf: t.slip.shelf,
+    damaged: t.slip.damaged,
+    returned: t.slip.returned,
+    credit: t.slip.credit,
+    moneyBack: t.slip.moneyBack,
+    toPay: t.slip.toPay,
   };
 }
 
@@ -84,7 +101,16 @@ type Why = Exclude<ApprovalResult, { ok: true }>['why'] | 'server';
  * A manager or owner signs on this till for one action on the open sale. It never changes who is
  * signed in: the login and password go to askApproval only, and are cleared after.
  */
-export function ApproveSheet({ action, open, onClose, onApproved }: { action: ApprovalAction; open: boolean; onClose: () => void; onApproved: () => void }) {
+export function ApproveSheet({ action, open, onClose, onApproved, ask = (login, password) => askApproval(action, login, password), children }: {
+  action: ApprovalAction;
+  open: boolean;
+  onClose: () => void;
+  onApproved: () => void;
+  /** Who is asked: the open sale by default; a return or a shift close in phase 5. */
+  ask?: (login: string, password: string) => Promise<ApprovalResult>;
+  /** What is being approved, above the fields. */
+  children?: ReactNode;
+}) {
   const { t } = useText();
   const [login, setLogin] = useState('');
   const [password, setPassword] = useState('');
@@ -104,7 +130,7 @@ export function ApproveSheet({ action, open, onClose, onApproved }: { action: Ap
     setBusy(true);
     setWhy(null);
     try {
-      const result = await askApproval(action, login.trim(), password);
+      const result = await ask(login.trim(), password);
       setPassword('');
       if (result.ok) {
         onApproved();
@@ -120,13 +146,18 @@ export function ApproveSheet({ action, open, onClose, onApproved }: { action: Ap
     }
   };
 
-  const problem = why ? t.approve.why[why] : null;
+  // Why a signer is refused, said for what they were asked to approve.
+  const problem =
+    why === 'not_allowed' && action === 'refund' ? t.approve.refundNotAllowed : why === 'not_allowed' && action === 'close_shift' ? t.approve.closeNotAllowed : why ? t.approve.why[why] : null;
+  const intro =
+    action === 'discount_above_limit' ? t.approve.discountIntro : action === 'refund' ? t.approve.refundIntro : action === 'close_shift' ? t.approve.closeIntro : t.approve.referenceIntro;
+  const title = action === 'refund' ? t.approve.refundTitle : action === 'close_shift' ? t.approve.closeTitle : t.approve.title;
   return (
     <Sheet
       open={open}
       onOpenChange={(next) => !next && onClose()}
-      title={t.approve.title}
-      intro={action === 'discount_above_limit' ? t.approve.discountIntro : t.approve.referenceIntro}
+      title={title}
+      intro={intro}
       closable
       wide
       actions={
@@ -150,6 +181,7 @@ export function ApproveSheet({ action, open, onClose, onApproved }: { action: Ap
           void approve();
         }}
       >
+        {children}
         {problem && <Notice tone="problem" title={problem.title} detail={problem.detail} />}
         {/* Never offered by the browser's password store: it is not the person signed in. */}
         <TextField label={t.approve.login} autoComplete="off" inputMode="email" autoCapitalize="none" value={login} onChange={(event) => setLogin(event.target.value)} />
@@ -212,6 +244,10 @@ function asideTitle(t: Text, entry: SetAside): string {
     count: t.deviceSales.count,
     countLines: t.deviceSales.countLine,
     shelfCheck: t.deviceSales.shelfCheck,
+    return: t.deviceSales.return,
+    cash: t.deviceSales.cash,
+    shiftCount: t.deviceSales.shiftCount,
+    shiftClose: t.deviceSales.shiftClose,
   };
   return titles[entry.kind];
 }

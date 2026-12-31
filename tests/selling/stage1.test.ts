@@ -123,7 +123,7 @@ describe('Discount above the limit', () => {
 
   test('2,000 goes through when a manager signs for that sale', async () => {
     const sale = makeSale(cashier, { lines: [{ product: big }], saleDiscount: 2000 });
-    sale.approvals = [await approve(cashier, sale.id, 'discount_above_limit', team.manager)];
+    sale.approvals = [await approve(cashier, sale.id, 'discount_above_limit', team.manager, 2000)];
     expect(await send(cashier, sale)).toMatchObject({ status: 200, body: { saved: sale.id, flagged: false } });
     const kept = await stored(sale.id);
     expect(kept.sale[0]).toMatchObject({ total: 33_500, sale_discount: 2000, subtotal: 35_500 });
@@ -216,7 +216,7 @@ describe('Reference used twice', () => {
     const other = makeSale(manager2, { lines: [{ product: item }], payments: mm(reference) });
     expectRefusedSale(await send(manager2, other), 422, 'not_allowed', 'approval_needed:reference_used_before');
 
-    second.approvals = [await approve(cashier, second.id, 'reference_used_before', team.manager)];
+    second.approvals = [await approve(cashier, second.id, 'reference_used_before', team.manager, 15_500)];
     expect((await send(cashier, second)).status).toBe(200);
   });
 
