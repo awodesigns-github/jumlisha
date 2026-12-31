@@ -108,6 +108,20 @@ export interface ShiftCount {
   expected?: number;
 }
 
+/**
+ * GET /api/shifts/:id → ShiftState, for the till's cashier, managers and the owner. The expected amount
+ * appears only once the shift is counted.
+ */
+export interface ShiftState {
+  id: string;
+  tillNumber: number;
+  openedBy: string;
+  openedAt: string;
+  state: 'open' | 'counted' | 'closed';
+  /** Set once counted. */
+  count: ShiftCounted | null;
+}
+
 export interface ShiftCounted {
   expected: number;
   counted: number;
@@ -137,7 +151,17 @@ export interface Today {
   returns: { total: number; count: number };
   discounts: number;
   profit: number | null;
-  tills: { tillId: string; tillNumber: number; name: string; state: 'open' | 'counted' | 'closed' | 'idle'; difference: number | null }[];
+  tills: {
+    tillId: string;
+    tillNumber: number;
+    name: string;
+    state: 'open' | 'counted' | 'closed' | 'idle';
+    difference: number | null;
+    /** The shift that is open or counted, so the owner can finish it. */
+    shiftId: string | null;
+    /** The till's device was removed: only the owner can count and close its shift. */
+    deviceRemoved: boolean;
+  }[];
   needsAttention: AttentionItem[];
   /** Figma 9.3: the five best sellers today by money taken. */
   sellingMost: { productId: string; name: string; quantity: number; total: number }[];
@@ -225,6 +249,7 @@ export interface DeviceRow {
  */
 export const EXPORT_FILES = ['products', 'stock', 'sales', 'sale-lines', 'payments', 'returns', 'shifts', 'cash-movements', 'people'] as const;
 export type ExportFile = (typeof EXPORT_FILES)[number];
+/** Figma 9.8: `?from=&to=` (dates, Dar es Salaam time) limits the dated files to a period, such as this month or this year. Products, stock and people are always whole. */
 
 /**
  * GET /api/export.zip → everything the business has, as CSV files in one zip (owner; audited):

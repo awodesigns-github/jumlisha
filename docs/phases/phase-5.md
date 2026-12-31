@@ -71,3 +71,4 @@ Joseph decided that the fields drawn in Figma are built too:
 - **Each download file on its own** (9.8), as well as the one zip.
 
 Still left out, because they go against a decision or a rule: the branch field (a shop with one branch never sees the word), inviting a helper by phone (email only in the MVP), "Count again" and an optional explanation on closing (a till is counted once and a difference needs an explanation), and the printer section (waits for the printer trial).
+- Where Figma and the Lead's own shapes differed, Figma was followed: the count reasons of 7.5 ("Used in the shop", "Not known") and the This month / This year choice on the download (9.8). "Selling most" and "Not moving" are also shown on Sales, as 9.3 draws them.

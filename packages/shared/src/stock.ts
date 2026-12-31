@@ -86,7 +86,8 @@ export interface CountLine {
  * After accepting, each difference is explained (drawn in Figma 7.5): POST /api/counts/:id/reasons → 204.
  * Shown only after accepting, so the count is never steered by the expected number.
  */
-export const COUNT_REASONS = ['damaged', 'expired', 'stolen', 'not_recorded', 'miscounted_before', 'other'] as const;
+/** As drawn in Figma 7.5, plus the reasons the server already took. */
+export const COUNT_REASONS = ['damaged', 'expired', 'stolen', 'used_in_shop', 'not_recorded', 'miscounted_before', 'unknown', 'other'] as const;
 export type CountReason = (typeof COUNT_REASONS)[number];
 
 export interface CountReasons {
