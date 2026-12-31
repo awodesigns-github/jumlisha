@@ -26,3 +26,13 @@ Journeys E4, A2, B1 and A3, and what earlier phases left for this one. Written b
 ## Finished when
 
 The Stage 2 tests for these journeys in `tests.md` pass.
+
+## Decided while building the server
+
+- **Delivery cost:** the latest delivery cost becomes the cost, recorded in the price history. A carton's cost is shared over its pieces and rounded: 10,000 for 24 gives 417.
+- **Two rows with the same barcode** in one file both wait in "Needs a look".
+- **Undo is also refused** once anything was recorded against the imported products, such as a shelf check, a count or a price change.
+- **A helper's new product** has status `needs_price` and price 0, with a suggestion, and cannot be sold until the owner accepts. A helper may not add units. A new item found by someone who may change prices is added ready.
+- **A helper reads stock** only for the shelf (category) they name.
+- **The switch:** shelves = every category with a product is checked; prices = nothing waiting and no `needs_price` product; staff = every active member has signed in, registered, joined or reset a password at least once; stock = a count accepted after the last import.
+- **The download** writes barcodes as quoted text. Excel may still drop a leading 0 when it opens a CSV directly; importing it back into Jumlisha keeps it.
