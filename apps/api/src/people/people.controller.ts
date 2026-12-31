@@ -92,7 +92,8 @@ export class PeopleController {
 
       if (membership.rows[0]) {
         if (before.includes('owner') && !after.includes('owner')) await this.keepAnOwner(db, memberId);
-        if (after.length === 0) await db.query(`update membership set status = 'removed' where id = $1`, [memberId]);
+        // Removed means no roles at all, not only a status (the audit below keeps what they had).
+        if (after.length === 0) await db.query(`update membership set status = 'removed', roles = '{}', ends_at = null where id = $1`, [memberId]);
         else
           await db.query(
             `update membership set roles = $2, ends_at = $3,
