@@ -33,7 +33,7 @@ import { shellOf, spacedCode } from './product-parts';
 import { useCategories, useProducts } from './products-data';
 import type { ScanProblemKind } from './scan';
 import { useSession } from './session';
-import { itemName } from './stock-parts';
+import { dateText, itemName } from './stock-parts';
 
 export function ShelfCheckScreen() {
   return <SignedIn>{(me, current) => (can(current.roles, 'check_shelves') ? <Shelves me={me} current={current} /> : <NotAllowed me={me} current={current} />)}</SignedIn>;
@@ -45,7 +45,7 @@ function problemOf(t: Text, error: unknown): string {
 }
 
 function Shelves({ me, current }: { me: Me; current: CurrentBusiness }) {
-  const { t } = useText();
+  const { t, language } = useText();
   const navigate = useNavigate();
   const { signOut } = useSession();
   const shell = shellOf(me, current);
@@ -57,6 +57,8 @@ function Shelves({ me, current }: { me: Me; current: CurrentBusiness }) {
   const [checked, setChecked] = useState<Map<string, number>>(new Map());
   const isOwner = can(current.roles, 'run_business');
   const helperOnly = !can(current.roles, 'see_stock');
+  // 11.6: a helper sees until when they can add.
+  const until = current.roles.includes('onboarding_helper') && current.endsAt ? current.endsAt : null;
 
   const totals = useMemo(() => {
     const counted = new Map<string, number>();
@@ -117,6 +119,7 @@ function Shelves({ me, current }: { me: Me; current: CurrentBusiness }) {
       {...shell}
     >
       <p className="type-body text-muted-foreground">{fill(t.shelf.intro, { business: current.name })}</p>
+      {until && <p className="type-strong text-foreground">{fill(t.shelf.until, { date: dateText(until, language) })}</p>}
       {categories && shelves.length === 0 && <p className="type-body text-muted-foreground">{t.shelf.noShelves}</p>}
       {shelves.length > 0 && (
         <CardList label={t.shelf.title}>
@@ -172,8 +175,14 @@ function Scanning({ shell, categoryId, shelfName, total, waiting, onLeave }: {
   onLeave: () => void;
 }) {
   const { t } = useText();
+  const { endHelper } = useSession();
   const online = useOnline() === 'online';
   const [shown, setShown] = useState<Shown>({ kind: 'scan' });
+  /** A helper whose end date passed is signed out, and the gate says why. */
+  const failed = (error: unknown) => {
+    if (error instanceof ShelfError && error.ended) void endHelper();
+    else setProblem(problemOf(t, error));
+  };
   const [turn, setTurn] = useState(0);
   const [camera, setCamera] = useState<ScanProblemKind | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -218,7 +227,7 @@ function Scanning({ shell, categoryId, shelfName, total, waiting, onLeave }: {
         if (answer?.checkedBefore) say(fill(t.shelf.beforeToast, { name: answer.checkedBefore.byName, time: clock(answer.checkedBefore.at) }));
       });
     } catch (error) {
-      setProblem(problemOf(t, error));
+      failed(error);
     } finally {
       setBusy(false);
     }
@@ -309,7 +318,7 @@ function Scanning({ shell, categoryId, shelfName, total, waiting, onLeave }: {
           void shelfSummary(categoryId)
             .then((view) => setShown({ kind: 'finished', view }))
             .catch((error: unknown) => {
-              setProblem(problemOf(t, error));
+              failed(error);
               next();
             });
         }}

@@ -113,6 +113,9 @@ export const sw: Text = {
     offlineLocked: 'Majaribio mengi yasiyo sahihi bila intaneti. Unganisha, kisha fungua.',
     offlineExpired: 'Hii inahitaji intaneti: kifaa kimekaa bila intaneti siku 14, au saa yake imebadilishwa. Unganisha, kisha fungua.',
     offlineNone: 'Bado hujaingia kwenye kifaa hiki ukiwa na intaneti. Unganisha, kisha fungua.',
+    // Phase 4. Needs a native speaker's check.
+    endedTitle: 'Muda wako kama msaidizi umekwisha',
+    endedIntro: 'Asante kwa kukagua rafu. Kazi yako kwenye kifaa hiki imefungwa. Muombe mmiliki kama unahitaji muda zaidi.',
   },
   register: {
     title: 'Sajili biashara yako',
@@ -881,11 +884,12 @@ export const sw: Text = {
   // Phase 4 (stock, bringing a shop in, shelf checks, prices and the switch), added on 31 December 2026.
   // Needs a native speaker's check.
   refusals: {
-    needs_price: { title: 'Bidhaa hii haina bei bado', detail: 'Mmiliki akubali bei kwanza. Kisha inaweza kuuzwa.' },
+    needs_price: { title: 'Bidhaa hii haina bei bado', detail: 'Mmiliki akubali bei yake, au ya aina hii, kwanza. Kisha inaweza kuuzwa.' },
+    device_time: { title: 'Saa ya kifaa si sahihi', detail: 'Angalia tarehe na saa kwenye mipangilio ya kifaa, kisha ujaribu tena.' },
     opening_done: { title: 'Idadi yake ya kwanza imeshawekwa', detail: 'Tumia Rekebisha idadi kwenye skrini ya Stoo kuibadilisha.' },
     count_accepted: { title: 'Hesabu hii imekamilika', detail: 'Imeshakubaliwa. Anza hesabu mpya ili kuhesabu tena.' },
     real_sale: { title: 'Haiwezi kutenduliwa tena', detail: 'Duka limefanya mauzo yake ya kwanza ya kweli, kwa hiyo orodha inabaki. Badilisha bidhaa moja moja badala yake.' },
-    in_use: { title: 'Haiwezi kutenduliwa tena', detail: 'Kuna kitu kimeshaandikwa kwenye bidhaa hizi, kama ukaguzi wa rafu, hesabu au bei mpya. Badilisha bidhaa moja moja badala yake.' },
+    in_use: { title: 'Haiwezi kutenduliwa tena', detail: 'Kuna kitu kimeshaandikwa kwenye bidhaa hizi, au moja imebadilishwa baada ya kuingia. Badilisha bidhaa moja moja badala yake.' },
     switch_not_ready: { title: 'Bado haiko tayari', detail: 'Hatua zote tano zikamilike kabla ya kuanza kuuza.' },
     import_undone: { title: 'Orodha hii iliondolewa', detail: 'Ilitenduliwa, kwa hiyo safu zake haziwezi kuingia. Leta faili tena.' },
     decided: { title: 'Imeshaamuliwa', detail: 'Mtu mwingine alikubali au alikataa bei hii kabla yako. Orodha imesasishwa.' },
@@ -1215,6 +1219,7 @@ export const sw: Text = {
     inviteHelper: 'Alika msaidizi',
     getReady: 'Jiandae kuhamia',
     newPrices: 'Bei mpya',
+    until: 'Unaweza kuongeza hadi {date}.',
     endedTitle: 'Muda wako kama msaidizi umekwisha',
     endedIntro: 'Asante kwa kukagua rafu. Muombe mmiliki kama unahitaji muda zaidi.',
     problems: {

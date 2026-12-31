@@ -100,6 +100,8 @@ export const en = {
     offlineLocked: 'Too many wrong tries without internet. Connect, then unlock.',
     offlineExpired: 'This needs the internet: the device has been offline for 14 days, or its clock was changed. Connect, then unlock.',
     offlineNone: 'You have not signed in on this device with internet yet. Connect, then unlock.',
+    endedTitle: 'Your time as a helper has ended',
+    endedIntro: 'Thank you for checking the shelves. Your work on this device is closed. Ask the owner if you need more time.',
   },
   register: {
     title: 'Register your business',
@@ -854,11 +856,12 @@ export const en = {
     lockedToast: 'Locked after 5 minutes without a touch.',
   },
   refusals: {
-    needs_price: { title: 'This item has no price yet', detail: 'The owner accepts a price first. Then it can be sold.' },
+    needs_price: { title: 'This item has no price yet', detail: 'The owner accepts a price for it, or for this option, first. Then it can be sold.' },
+    device_time: { title: 'The device clock is wrong', detail: 'Check the date and time in the device settings, then try again.' },
     opening_done: { title: 'Its first stock is set already', detail: 'Use Correct stock on the Stock screen to change it.' },
     count_accepted: { title: 'This count is finished', detail: 'It was accepted already. Start a new count to count again.' },
     real_sale: { title: 'Undo is closed', detail: 'The shop made its first real sale, so the list stays. Change products one by one instead.' },
-    in_use: { title: 'Undo is closed', detail: 'Something was recorded against these products, such as a shelf check, a count or a new price. Change products one by one instead.' },
+    in_use: { title: 'Undo is closed', detail: 'Something was recorded against these products, or one was changed after it came in. Change products one by one instead.' },
     switch_not_ready: { title: 'Not ready yet', detail: 'All five steps must be done before selling starts.' },
     import_undone: { title: 'This list was taken out', detail: 'It was undone, so its rows cannot come in. Bring the file again.' },
     decided: { title: 'Decided already', detail: 'Someone accepted or refused this price before you. The list is fresh now.' },
@@ -1188,6 +1191,7 @@ export const en = {
     inviteHelper: 'Invite a helper',
     getReady: 'Get ready to switch',
     newPrices: 'New prices',
+    until: 'You can add until {date}.',
     endedTitle: 'Your time as a helper has ended',
     endedIntro: 'Thank you for checking the shelves. Ask the owner if you need more time.',
     problems: {

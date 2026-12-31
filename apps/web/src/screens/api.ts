@@ -158,6 +158,7 @@ export const api = {
   importList: (body: ImportNew) => call<ImportResult>('POST', '/imports', body),
   imports: () => call<ImportBatch[]>('GET', '/imports'),
   fixImportRow: (id: string, row: number, body: ImportRow) => call<ImportResult>('POST', `/imports/${token(id)}/rows/${row}`, body),
+  importWaiting: (id: string) => call<ImportResult['waiting']>('GET', `/imports/${token(id)}/waiting`),
   undoImport: (id: string) => call<void>('POST', `/imports/${token(id)}/undo`),
   /** The address of the product list as CSV, for a plain download link. Owner only. */
   exportAddress: '/api/products/export.csv',

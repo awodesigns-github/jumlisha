@@ -17,15 +17,16 @@ import { useSession } from './session';
  */
 export function LockedScreen() {
   const { t } = useText();
-  const { me, unlocked, signOut, locked } = useSession();
+  const { me, unlocked, signOut, locked, ended, endHelper } = useSession();
   const navigate = useNavigate();
   const [password, setPassword] = useState('');
-  const [offline, setOffline] = useState<Exclude<OfflineCheck, 'ok' | 'wrong'> | null>(null);
+  const [offline, setOffline] = useState<Exclude<OfflineCheck, 'ok' | 'wrong' | 'ended'> | null>(null);
   const leaving = useRef(false);
   const { busy, failure, setFailure, run } = useAction();
 
   if (me === undefined) return <div className="min-h-dvh bg-background" />;
-  if (me === null) return <Navigate to="/sign-in" replace />;
+  // An ended helper goes to the gate, which says why.
+  if (me === null) return <Navigate to={ended ? '/' : '/sign-in'} replace />;
   // After unlocking, go back where the till was locked, not to Home.
   if (!locked) return leaving.current ? <div className="min-h-dvh bg-background" /> : <Navigate to="/" replace />;
 
@@ -47,6 +48,10 @@ export function LockedScreen() {
         // No answer from our server: check against what this device keeps.
         const checked = await checkOffline(me.person.id, password);
         if (checked === 'wrong') throw new ApiFailure('wrong_sign_in', 0);
+        if (checked === 'ended') {
+          await endHelper();
+          return;
+        }
         if (checked !== 'ok') {
           setOffline(checked);
           return;

@@ -7,7 +7,7 @@ import { Notice } from '../ui/notice';
 import { fill, useText } from '../ui/text';
 import { say } from '../ui/toast';
 import { api } from './api';
-import { forgetSignedIn, openMe } from '../offline/offline-sign-in';
+import { forgetSignedIn, helperEnded, helperEndsIn, openMe } from '../offline/offline-sign-in';
 import { chooseProductCopy } from '../offline/products-copy';
 
 // Loaded when first used: products-copy imports this file, and sale-store imports products-copy and
@@ -27,6 +27,12 @@ interface Session {
    * internet 8). True when signed out, false when the person chose to stay.
    */
   signOut: (options?: { force?: boolean }) => Promise<boolean>;
+  /** True after an onboarding helper's end date passed on this device: the gate shows why they are out. */
+  ended: boolean;
+  /** Ends the session of a helper whose time is over, and shows "Your time as a helper has ended". */
+  endHelper: () => Promise<void>;
+  /** Back to the ordinary sign-in screen after the ended screen. */
+  clearEnded: () => void;
   locked: boolean;
   lock: (path?: string) => void;
   unlocked: () => string;
@@ -38,6 +44,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const { setLanguage, language } = useText();
   const [me, setMeState] = useState<Me | null | undefined>(undefined);
   const [locked, setLocked] = useState(() => localStorage.getItem(LOCKED) === '1');
+  const [ended, setEnded] = useState(false);
   const languageRef = useRef(language);
   languageRef.current = language;
 
@@ -54,7 +61,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const refresh = useCallback(async () => {
     try {
       // From the device when our server does not answer, so the till opens without internet.
-      const next = (await openMe()).me;
+      const opened = await openMe();
+      const next = opened.me;
+      if (opened.why === 'ended') setEnded(true);
       setMe(next);
       return next;
     } catch {
@@ -111,7 +120,41 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     return true;
   }, []);
 
-  const value = useMemo<Session>(() => ({ me, setMe, refresh, signOut, locked, lock, unlocked }), [me, setMe, refresh, signOut, locked, lock, unlocked]);
+  const endHelper = useCallback(async () => {
+    // The server refuses their work from now on, so nothing waits to be asked about.
+    await signOut({ force: true });
+    setEnded(true);
+  }, [signOut]);
+  const clearEnded = useCallback(() => setEnded(false), []);
+
+  // A helper's session ends at their end date, also without internet (decision of phase 4).
+  useEffect(() => {
+    if (!me || helperEndsIn(me) === null) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let live = true;
+    const check = async () => {
+      if (!live) return;
+      if (helperEndsIn(me) === 0 || (await helperEnded(me))) {
+        if (live) void endHelper();
+        return;
+      }
+      // A timer cannot wait longer than about 24 days; it checks again then.
+      timer = setTimeout(() => void check(), Math.min(helperEndsIn(me) ?? 0, 2_000_000_000));
+    };
+    const onFront = () => document.visibilityState === 'visible' && void check();
+    void check();
+    document.addEventListener('visibilitychange', onFront);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onFront);
+    };
+  }, [me, endHelper]);
+
+  const value = useMemo<Session>(
+    () => ({ me, setMe, refresh, signOut, locked, lock, unlocked, ended, endHelper, clearEnded }),
+    [me, setMe, refresh, signOut, locked, lock, unlocked, ended, endHelper, clearEnded],
+  );
   return (
     <SessionContext.Provider value={value}>
       <IdleLock />

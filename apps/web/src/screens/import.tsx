@@ -39,24 +39,6 @@ type Step =
   | { name: 'check'; file: ImportFile; mapping: ImportMapping }
   | { name: 'done'; fileName: string; result: ImportResult };
 
-/** The last answer for each list, so "Needs a look" can be opened again in this tab. */
-const KEPT = 'jumlisha.import.';
-function keep(fileName: string, result: ImportResult) {
-  try {
-    sessionStorage.setItem(KEPT + result.id, JSON.stringify({ fileName, result }));
-  } catch {
-    // Too big for the tab's storage: it is only kept on screen.
-  }
-}
-function kept(id: string): { fileName: string; result: ImportResult } | null {
-  try {
-    const text = sessionStorage.getItem(KEPT + id);
-    return text ? (JSON.parse(text) as { fileName: string; result: ImportResult }) : null;
-  } catch {
-    return null;
-  }
-}
-
 function Import({ me, current }: { me: Me; current: CurrentBusiness }) {
   const shell = shellOf(me, current);
   const [step, setStep] = useState<Step>({ name: 'start' });
@@ -69,13 +51,12 @@ function Import({ me, current }: { me: Me; current: CurrentBusiness }) {
         mapping={step.mapping}
         onBack={() => setStep({ name: 'match', file: step.file })}
         onDone={(result) => {
-          keep(step.file.fileName, result);
           setStep({ name: 'done', fileName: step.file.fileName, result });
         }}
       />
     );
   }
-  if (step.name === 'done') return <Done shell={shell} fileName={step.fileName} result={step.result} onChange={(result) => { keep(step.fileName, result); setStep({ ...step, result }); }} onUndone={() => setStep({ name: 'start' })} />;
+  if (step.name === 'done') return <Done shell={shell} fileName={step.fileName} result={step.result} onChange={(result) => setStep({ ...step, result })} onUndone={() => setStep({ name: 'start' })} />;
   return <Start shell={shell} isOwner={can(current.roles, 'run_business')} onFile={(file) => setStep({ name: 'match', file })} onOpen={(fileName, result) => setStep({ name: 'done', fileName, result })} />;
 }
 
@@ -98,6 +79,7 @@ function Start({ shell, isOwner, onFile, onOpen }: { shell: Shell; isOwner: bool
   const [batches, setBatches] = useState<ImportBatch[] | null>(null);
   const [undoing, setUndoing] = useState<ImportBatch | null>(null);
   const list = useAction();
+  const opening = useAction();
 
   const load = () => void list.run(async () => setBatches(await api.imports()));
   useEffect(load, []);
@@ -166,7 +148,11 @@ function Start({ shell, isOwner, onFile, onOpen }: { shell: Shell; isOwner: bool
           <SectionTitle>{t.importList.earlier}</SectionTitle>
           <CardList label={t.importList.earlier}>
             {batches.map((batch) => {
-              const again = kept(batch.id);
+              // "Needs a look" of an earlier list comes from the server (manager, owner).
+              const open =
+                batch.undoneAt || batch.waiting === 0 || opening.busy
+                  ? undefined
+                  : () => void opening.run(async () => onOpen(batch.fileName, { id: batch.id, added: batch.added, waiting: await api.importWaiting(batch.id) }));
               return (
                 <CardRow
                   key={batch.id}
@@ -183,7 +169,7 @@ function Start({ shell, isOwner, onFile, onOpen }: { shell: Shell; isOwner: bool
                       </TextButton>
                     )
                   }
-                  onClick={again && !batch.undoneAt ? () => onOpen(again.fileName, again.result) : undefined}
+                  onClick={open}
                 />
               );
             })}
@@ -191,6 +177,7 @@ function Start({ shell, isOwner, onFile, onOpen }: { shell: Shell; isOwner: bool
         </>
       )}
       {list.failure && list.failure.code !== 'offline' && <ErrorNotice failure={list.failure} />}
+      <ErrorNotice failure={opening.failure} />
       {isOwner && (
         <CardList>
           <li>

@@ -31,7 +31,7 @@ function useAskAgain(active: boolean) {
  * no business yet shows waiting, no role or choose a business.
  */
 export function SignedIn({ children }: { children: (me: Me, current: CurrentBusiness) => ReactNode }) {
-  const { me, locked } = useSession();
+  const { me, locked, ended } = useSession();
   const { pathname, search } = useLocation();
   useEffect(() => {
     // Remembers that this person helps here, so the screen can say their time ended when the role goes.
@@ -40,10 +40,36 @@ export function SignedIn({ children }: { children: (me: Me, current: CurrentBusi
     else if (localStorage.getItem(HELPER) === me.person.id) localStorage.removeItem(HELPER);
   }, [me]);
   if (me === undefined) return <div className="min-h-dvh bg-background" />;
+  if (me === null && ended) return <HelperEnded />;
   if (me === null) return <Navigate to={`/sign-in?next=${encodeURIComponent(pathname + search)}`} replace />;
   if (locked) return <Navigate to="/locked" replace />;
   if (!me.current) return <NoBusiness me={me} />;
   return <>{children(me, me.current)}</>;
+}
+
+/** An onboarding helper's end date passed (11.13): their session ended here, also without internet. */
+function HelperEnded() {
+  const { t } = useText();
+  const { clearEnded } = useSession();
+  const navigate = useNavigate();
+  return (
+    <AuthScreen
+      title={t.locked.endedTitle}
+      intro={t.locked.endedIntro}
+      actions={
+        <Button
+          variant="quiet"
+          wide
+          onClick={() => {
+            clearEnded();
+            void navigate('/sign-in', { replace: true });
+          }}
+        >
+          {t.common.signIn}
+        </Button>
+      }
+    />
+  );
 }
 
 function NoBusiness({ me }: { me: Me }) {
