@@ -41,6 +41,8 @@ export interface PaymentIn {
 export interface ApprovalIn {
   id: string;
   action: ApprovalAction;
+  /** As in ApprovalAsk: bound into the token and the offline signature. */
+  amount: number;
   approvedBy: string;
   method: 'online' | 'offline';
   token: string;
@@ -68,6 +70,15 @@ export interface SaleIn {
 export const APPROVAL_ACTIONS: readonly ApprovalAction[] = ['discount_above_limit', 'reference_used_before', 'refund', 'close_shift'];
 /** The ones a sale carries. */
 export const SALE_APPROVAL_ACTIONS: readonly ApprovalAction[] = ['discount_above_limit', 'reference_used_before'];
+
+/**
+ * What an approval is for, as a whole number. Only a closing difference may be below zero.
+ */
+export function approvalAmount(value: unknown, action: ApprovalAction): number {
+  const min = action === 'close_shift' ? -2_147_483_647 : 0;
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < min || value > 2_147_483_647) throw fail('invalid');
+  return value;
+}
 
 /** A time the device wrote, as an ISO text. */
 export function deviceTime(value: unknown): Date {
@@ -127,6 +138,7 @@ export function readApproval(value: unknown, allowed: readonly ApprovalAction[])
   return {
     id: check.uuid(one.id),
     action: one.action as ApprovalAction,
+    amount: approvalAmount(one.amount, one.action as ApprovalAction),
     approvedBy: check.uuid(one.approvedBy),
     method: one.method,
     token,
@@ -245,17 +257,19 @@ export function findShares(totals: readonly number[], discounts: readonly number
 
 // ---- Approval tokens ----
 
-function tokenText(approvalId: string, businessId: string, action: ApprovalAction, saleId: string, approvedBy: string): string {
-  return ['v1', approvalId, businessId, action, saleId, approvedBy].join('|');
+function tokenText(approvalId: string, businessId: string, action: ApprovalAction, saleId: string, approvedBy: string, amount: number): string {
+  return ['v2', approvalId, businessId, action, saleId, approvedBy, String(amount)].join('|');
 }
 
-/** Bound to one approval, one business, one action, one sale and one approver. */
-export function approvalToken(approvalId: string, businessId: string, action: ApprovalAction, saleId: string, approvedBy: string): string {
-  return createHmac('sha256', settings.approvalSecret).update(tokenText(approvalId, businessId, action, saleId, approvedBy)).digest('base64url');
+/** Bound to one approval, one business, one action, one target, one approver and one amount. */
+export function approvalToken(approvalId: string, businessId: string, action: ApprovalAction, saleId: string, approvedBy: string, amount: number): string {
+  return createHmac('sha256', settings.approvalSecret).update(tokenText(approvalId, businessId, action, saleId, approvedBy, amount)).digest('base64url');
 }
 
-export function tokenMatches(token: string, approvalId: string, businessId: string, action: ApprovalAction, saleId: string, approvedBy: string): boolean {
-  const expected = Buffer.from(approvalToken(approvalId, businessId, action, saleId, approvedBy));
+export function tokenMatches(
+  token: string, approvalId: string, businessId: string, action: ApprovalAction, saleId: string, approvedBy: string, amount: number,
+): boolean {
+  const expected = Buffer.from(approvalToken(approvalId, businessId, action, saleId, approvedBy, amount));
   const given = Buffer.from(token);
   return given.length === expected.length && timingSafeEqual(given, expected);
 }

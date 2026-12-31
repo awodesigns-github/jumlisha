@@ -173,8 +173,9 @@ export class ReturnsController {
       const needed = new Set<ApprovalAction>(out > 0 ? ['refund'] : []);
       await checkApprovals(db, {
         targetId: given.id, approvals: given.approvals, businessId: who.businessId, askedBy: session.personId,
-        deviceId: session.deviceId, needed, flags,
+        deviceId: session.deviceId, needed, flags, amounts: { refund: out },
       });
+      await this.checkRefundMethods(db, given);
 
       const added = await db.query(
         `insert into sale_return (id, business_id, original_sale_id, till_id, shift_id, person_id, reason, value, swap_credit,
@@ -221,6 +222,29 @@ export class ReturnsController {
       }
       return { saved: given.id, flagged: flags.length > 0 };
     }).catch(clashRefusal);
+  }
+
+  /**
+   * Refunds go back the way the sale was paid: by each method at most what was paid with it (cash
+   * less the change given), less what earlier returns of the sale gave back by that method. So a
+   * mobile money sale never becomes cash from the till. Run under the sale's lock.
+   */
+  private async checkRefundMethods(db: pg.PoolClient, given: ReturnIn): Promise<void> {
+    if (given.refunds.length === 0) return;
+    const { rows } = await db.query<{ method: string; left: string }>(
+      `select m.method, (
+         coalesce((select sum(p.amount) from payment p where p.sale_id = $1 and p.method = m.method), 0)
+         - case when m.method = 'cash' then (select change from sale where id = $1) else 0 end
+         - coalesce((select sum(f.amount) from return_refund f join sale_return r on r.id = f.return_id
+                     where r.original_sale_id = $1 and f.method = m.method), 0)
+       )::text as left
+       from unnest($2::text[]) as m(method)`,
+      [given.originalSaleId, [...new Set(given.refunds.map((one) => one.method))]],
+    );
+    for (const row of rows) {
+      const asked = given.refunds.filter((one) => one.method === row.method).reduce((a, b) => a + b.amount, 0);
+      if (asked > Number(row.left)) throw refuse('invalid', 'refund_method');
+    }
   }
 
   /** A return already kept with this id, of this sale, by this person. Another one's id is refused. */

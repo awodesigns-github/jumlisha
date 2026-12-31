@@ -3,21 +3,24 @@ import type pg from 'pg';
 import { refuse } from '../selling/sale-check.js';
 
 /**
- * A sale, return or cash movement joins its shift only if it was made before the shift was
- * counted, by the device's clock. The device sends its waiting list in order, so what was made
- * before the count arrives before it; one that still comes later is kept and flagged
- * (after_count), and the difference it makes shows under "Needs your attention". Anything made at
- * or after the count is refused with shift_counted, and the device keeps it aside for the owner.
+ * A sale, return or cash movement joins its shift only while the shift takes it. A closed shift
+ * takes nothing, whatever the device time (shift_closed). A counted one takes only what was made
+ * before the count by the device's clock, on the till's own device (the callers check the device is
+ * this till's), and flags it after_count, so the difference it makes shows under "Needs your
+ * attention". Anything made at or after the count is refused with shift_counted, and the device
+ * keeps it aside for the owner.
  */
 export async function shiftTakes(db: pg.PoolClient, shiftId: string, tillId: string, madeAt: Date, flags: string[]): Promise<void> {
   await lockShift(db, shiftId);
-  const { rows } = await db.query<{ counted_at: Date | null }>(
-    `select (select c.device_time from shift_count c where c.shift_id = s.id) as counted_at
+  const { rows } = await db.query<{ counted_at: Date | null; closed: boolean }>(
+    `select (select c.device_time from shift_count c where c.shift_id = s.id) as counted_at,
+       exists (select from shift_close z where z.shift_id = s.id) as closed
      from shift s where s.id = $1 and s.till_id = $2`,
     [shiftId, tillId],
   );
   const shift = rows[0];
   if (!shift) throw refuse('invalid', 'no_shift');
+  if (shift.closed) throw refuse('invalid', 'shift_closed', 409);
   if (!shift.counted_at) return;
   if (madeAt.getTime() >= shift.counted_at.getTime()) throw refuse('invalid', 'shift_counted', 409);
   flags.push('after_count');

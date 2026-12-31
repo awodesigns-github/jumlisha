@@ -1,8 +1,8 @@
 import { Body, Controller, Delete, Get, Header, HttpCode, Inject, Param, Put, StreamableFile } from '@nestjs/common';
-import type { BusinessDetails, DeviceRow } from '@jumlisha/shared';
+import type { ApiError, BusinessDetails, DeviceRow } from '@jumlisha/shared';
 import type pg from 'pg';
 import { Database } from '../database.js';
-import { fail } from '../common/errors.js';
+import { ApiException, fail } from '../common/errors.js';
 import * as check from '../common/validate.js';
 import { Address, type Auth, Session, inBusiness, needRight } from '../auth/session.js';
 import { audit } from '../people/me.js';
@@ -181,9 +181,12 @@ export class BusinessController {
    */
   @Delete('devices/:id')
   @HttpCode(204)
-  async removeDevice(@Param('id') param: string, @Session() session: Auth, @Address() address: string | null): Promise<void> {
+  async removeDevice(@Param('id') param: string, @Body() body: unknown, @Session() session: Auth, @Address() address: string | null): Promise<void> {
     const business = needRight(session, 'run_business');
     const deviceId = check.uuid(param);
+    // A body is optional; { confirm: true } removes it even with an open shift.
+    const confirm = body !== undefined && body !== null && typeof body === 'object' && Object.keys(body).length > 0
+      ? check.object(body).confirm === true : false;
     if (deviceId === session.deviceId) throw fail('not_allowed');
     await this.database.inBusiness(business.id, async (db) => {
       const { rows } = await db.query<{ removed_at: Date | null; name: string | null; till_id: string | null }>(
@@ -192,11 +195,22 @@ export class BusinessController {
       );
       if (!rows[0]) throw fail('not_found');
       if (rows[0].removed_at) return;
+      // Its till has a shift opened and not closed: its cash is not counted yet. The owner confirms,
+      // then counts and closes it from their own device (POST /api/shifts/:id/count and close).
+      // Items still waiting on the device cannot be known here; the answer says when it was last seen.
+      const { rows: open } = await db.query<{ id: string }>(
+        `select s.id from shift s where s.till_id = $1 and not exists (select from shift_close z where z.shift_id = s.id)
+         order by s.created_at limit 20`,
+        [rows[0].till_id],
+      );
+      if (open.length && !confirm) {
+        throw new ApiException({ code: 'invalid', reason: 'open_shift', shiftIds: open.map((one) => one.id) } as ApiError & { reason: string }, 409);
+      }
       await db.query('update device set removed_at = now() where id = $1', [deviceId]);
       await db.query('select device_remove_access($1)', [deviceId]);
       await audit(db, {
         action: 'device_removed', personId: session.personId, deviceId: session.deviceId, address, targetId: deviceId,
-        before: { name: rows[0].name, tillId: rows[0].till_id },
+        before: { name: rows[0].name, tillId: rows[0].till_id }, after: { confirmed: confirm, openShifts: open.map((one) => one.id) },
       });
     });
   }

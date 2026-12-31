@@ -14,6 +14,13 @@ import { COUNT_SKEW_MS, recentTime, signedWhole } from '../stock/common.js';
 import { expectedCash, lockShift, otherPayments, shiftTakes } from './cash.js';
 
 type Note = (typeof DENOMINATIONS)[number];
+/** A count or close may be dated at most this far after the server's clock. */
+const COUNT_AHEAD_MS = 5 * 60 * 1000;
+
+function notAhead(time: Date): Date {
+  if (time.getTime() > Date.now() + COUNT_AHEAD_MS) throw refuse('invalid', 'device_time');
+  return time;
+}
 const MAX_NOTES = 1_000_000;
 
 interface ShiftRow {
@@ -93,13 +100,13 @@ export class ShiftsController {
    */
   @Post('shifts/:id/count')
   @HttpCode(200)
-  async count(@Param('id') param: string, @Body() body: unknown, @Session() session: Auth): Promise<ShiftCounted> {
+  async count(@Param('id') param: string, @Body() body: unknown, @Session() session: Auth, @Address() address: string | null): Promise<ShiftCounted> {
     const shiftId = check.uuid(param);
     const input = check.object(body);
     const byNote = readByNote(input.byNote);
     const counted = whole(input.counted, 0);
     if (byNote.reduce((a, b) => a + b.note * b.count, 0) !== counted) throw refuse('invalid', 'counted');
-    const time = recentTime(input.deviceTime);
+    const time = notAhead(recentTime(input.deviceTime));
     // What the device expected from its own records. When it differs, the owner is told.
     const deviceExpected = optional(input.expected, nullable(signedWhole)) ?? null;
     const who = await seller(this.database, session, 'run_own_shift', time);
@@ -107,7 +114,7 @@ export class ShiftsController {
       await lockShift(db, shiftId);
       const shift = await this.shift(db, shiftId);
       if (!mayHandle(who, shift, session.personId)) throw fail('not_allowed');
-      await deviceTill(db, session.deviceId, shift.till_id);
+      const stranded = await this.tillAccess(db, who, session.deviceId, shift.till_id);
       this.notBefore(time, shift.device_time ?? shift.created_at);
       const before = await this.counted(db, shiftId);
       if (before) {
@@ -122,6 +129,12 @@ export class ShiftsController {
          values ($1, current_business(), $2, $3, $4, $5, $6, $7, $8, $9)`,
         [crypto.randomUUID(), shiftId, JSON.stringify(byNote), counted, expected, deviceExpected, session.personId, session.deviceId, time],
       );
+      if (stranded) {
+        await audit(db, {
+          action: 'stranded_shift_counted', personId: session.personId, deviceId: session.deviceId, address, targetId: shiftId,
+          after: { counted, expected },
+        });
+      }
       return this.answer(db, shiftId, expected, counted);
     });
   }
@@ -137,7 +150,7 @@ export class ShiftsController {
     const shiftId = check.uuid(param);
     const input = check.object(body);
     const explanation = optional(input.explanation, nullable((value) => (value === '' ? null : check.text(value, 500)))) ?? null;
-    const time = recentTime(input.deviceTime);
+    const time = notAhead(recentTime(input.deviceTime));
     const approvals = list(input.approvals ?? [], 4).map((one) => readApproval(one, ['close_shift']));
     if (new Set(approvals.map((one) => one.id)).size !== approvals.length) throw fail('invalid');
     const who = await seller(this.database, session, 'run_own_shift', time);
@@ -150,7 +163,7 @@ export class ShiftsController {
         return;
       }
       if (!mayHandle(who, shift, session.personId)) throw fail('not_allowed');
-      await deviceTill(db, session.deviceId, shift.till_id);
+      const stranded = await this.tillAccess(db, who, session.deviceId, shift.till_id);
       const count = await this.counted(db, shiftId);
       if (!count) throw refuse('invalid', 'not_counted', 409);
       this.notBefore(time, count.device_time);
@@ -159,9 +172,12 @@ export class ShiftsController {
       const flags = [...who.flags];
       // Something made before the count arrived after it, so the count's expected changed.
       if (expected !== count.expected) flags.push('count_changed');
+      if (stranded) flags.push('stranded');
       const needed = new Set<ApprovalAction>(['close_shift']);
       await checkApprovals(db, {
         targetId: shiftId, approvals, businessId: who.businessId, askedBy: session.personId, deviceId: session.deviceId, needed, flags,
+        // The difference the close records, worked out again now.
+        amounts: { close_shift: count.counted - expected },
       });
       const closeId = crypto.randomUUID();
       await db.query(
@@ -175,6 +191,23 @@ export class ShiftsController {
         after: { expected, counted: count.counted, difference: count.counted - expected, flags },
       });
     }).catch(clashRefusal);
+  }
+
+  /**
+   * Counting and closing happen on the till's own device. The one exception: an owner may count and
+   * close a shift stranded on a till whose device the business removed (answers true, and it is
+   * audited and flagged).
+   */
+  private async tillAccess(db: pg.PoolClient, who: Seller, deviceId: string, tillId: string): Promise<boolean> {
+    try {
+      await deviceTill(db, deviceId, tillId);
+      return false;
+    } catch (error) {
+      if (!can(who.roles, 'run_business')) throw error;
+      const { rowCount } = await db.query('select from device where till_id = $1 and removed_at is null', [tillId]);
+      if (rowCount) throw error;
+      return true;
+    }
   }
 
   private async knownMovement(db: pg.PoolClient, id: string, shiftId: string, personId: string): Promise<boolean> {

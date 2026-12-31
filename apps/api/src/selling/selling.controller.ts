@@ -13,9 +13,9 @@ import { addDevice, audit } from '../people/me.js';
 import { money, optional } from '../products/products.js';
 import { shiftTakes } from '../day/cash.js';
 import { checkApprovals, keepOfflineApprovals } from './approvals.js';
-import { newDeviceKey } from './device-keys.js';
+import { newDeviceKey, sealForPassword } from './device-keys.js';
 import {
-  APPROVAL_ACTIONS, type SaleIn, approvalToken, checkSums, deviceTime, readLines, readSale, reference, refuse,
+  APPROVAL_ACTIONS, type SaleIn, approvalAmount, approvalToken, checkSums, deviceTime, readLines, readSale, reference, refuse,
 } from './sale-check.js';
 
 const SELLING_ROLES: readonly Role[] = ['cashier', 'manager', 'owner'];
@@ -203,6 +203,7 @@ export class SellingController {
     if (!APPROVAL_ACTIONS.includes(input.action as ApprovalAction)) throw fail('invalid');
     const action = input.action as ApprovalAction;
     const saleId = check.uuid(input.saleId);
+    const amount = approvalAmount(input.amount, action);
     const login = check.login(input.login);
     const password = check.password(input.password);
     const { rows } = await this.database.outside((db) =>
@@ -211,7 +212,7 @@ export class SellingController {
     const person = rows[0];
     const ok = await this.auth.tryPassword(person ? `p:${person.id}` : `l:${login}`, session.deviceId, address, person?.password_hash ?? null, password);
     if (!ok || !person) throw fail('wrong_sign_in');
-    return this.database.inBusiness(business.id, async (db) => {
+    const given = await this.database.inBusiness(business.id, async (db) => {
       const { rows: members } = await db.query<{ roles: Role[] }>(
         `select roles from membership where person_id = $1 and status = 'active' and (ends_at is null or ends_at > now())`,
         [person.id],
@@ -222,18 +223,22 @@ export class SellingController {
       if (person.id === session.personId && !isOwner) throw fail('not_allowed');
       const approvalId = crypto.randomUUID();
       await db.query(
-        `insert into approval (id, business_id, action, target_id, asked_by, approved_by, method, device_id)
-         values ($1, current_business(), $2, $3, $4, $5, 'online', $6)`,
-        [approvalId, action, saleId, session.personId, person.id, session.deviceId],
+        `insert into approval (id, business_id, action, target_id, asked_by, approved_by, method, device_id, amount)
+         values ($1, current_business(), $2, $3, $4, $5, 'online', $6, $7)`,
+        [approvalId, action, saleId, session.personId, person.id, session.deviceId, amount],
       );
       await audit(db, {
         action: 'approval', personId: person.id, deviceId: session.deviceId, address, targetId: saleId,
-        after: { action, approvalId, askedBy: session.personId, method: 'online' },
+        after: { action, approvalId, askedBy: session.personId, method: 'online', amount },
       });
       // A fresh key, so the approver can also approve on this device offline later.
       const deviceKey = await newDeviceKey(db, person.id, session.deviceId);
-      return { approvalId, approvedBy: person.id, token: approvalToken(approvalId, business.id, action, saleId, person.id), deviceKey };
+      return { approvalId, token: approvalToken(approvalId, business.id, action, saleId, person.id, amount), deviceKey };
     });
+    // The session is the till's, often someone else's: the key leaves only sealed under the
+    // approver's password. Sealed outside the transaction, as it takes a moment.
+    const sealedKey = await sealForPassword(given.deviceKey, password);
+    return { approvalId: given.approvalId, approvedBy: person.id, token: given.token, sealedKey };
   }
 
   /**
@@ -281,10 +286,13 @@ export class SellingController {
       const needed = new Set<ApprovalAction>();
       const discount = sums.discount + shortfall;
       if (discount > (await this.discountLimit(db, who.roles, sums.subtotal + shortfall))) needed.add('discount_above_limit');
-      if (await this.referenceUsed(db, sale)) needed.add('reference_used_before');
+      const reusedAmount = await this.referenceUsed(db, sale);
+      if (reusedAmount !== null) needed.add('reference_used_before');
       await checkApprovals(db, {
         targetId: sale.id, approvals: sale.approvals, businessId: who.businessId, askedBy: session.personId,
         deviceId: session.deviceId, needed, flags,
+        // As the device works them out: the discount of its own lines, and the payments whose reference was used.
+        amounts: { discount_above_limit: sums.discount, reference_used_before: reusedAmount ?? 0 },
       });
       if (sale.isPractice) flags.push('practice');
 
@@ -433,21 +441,26 @@ export class SellingController {
     return percent === null || percent === undefined ? subtotal : percentOf(subtotal, percent);
   }
 
-  /** A mobile money, card or bank reference used by another real sale of the business, or twice in this one. */
-  private async referenceUsed(db: pg.PoolClient, sale: SaleIn): Promise<boolean> {
+  /**
+   * The amount of the payments whose mobile money, card or bank reference another real sale of the
+   * business used, or this one uses twice; null when none.
+   */
+  private async referenceUsed(db: pg.PoolClient, sale: SaleIn): Promise<number | null> {
     const references = sale.payments.flatMap((one) => (one.reference ? [one.reference] : []));
-    if (references.length === 0) return false;
-    if (new Set(references).size !== references.length) return true;
+    if (references.length === 0) return null;
+    const twice = references.filter((one, i) => references.indexOf(one) !== i);
     // Two tills sending the same reference at the same moment check one after the other.
     for (const one of [...references].sort()) {
       await db.query('select pg_advisory_xact_lock(72161, hashtext(current_business()::text || $1))', [one]);
     }
-    const { rowCount } = await db.query(
-      `select from payment p join sale s on s.id = p.sale_id
-       where p.reference = any($1) and p.sale_id <> $2 and not s.is_practice limit 1`,
+    const { rows } = await db.query<{ reference: string }>(
+      `select distinct p.reference from payment p join sale s on s.id = p.sale_id
+       where p.reference = any($1) and p.sale_id <> $2 and not s.is_practice`,
       [references, sale.id],
     );
-    return Boolean(rowCount);
+    const used = new Set([...twice, ...rows.map((row) => row.reference)]);
+    if (used.size === 0) return null;
+    return sale.payments.filter((one) => one.reference && used.has(one.reference)).reduce((a, b) => a + b.amount, 0);
   }
 
   /**

@@ -13,12 +13,47 @@
 # app's password, as a release does.
 set -euo pipefail
 
+# The password never goes on a command line, where other users of the machine can read it: it goes
+# into a password file only this user can read, removed when the script ends, and the address is
+# used without it (in safe_url). Works for postgres://user:password@host:port/database?options.
+passfile=""
+cleanup_passfile() { [[ -n "$passfile" ]] && rm -f "$passfile"; return 0; }
+without_password() {
+  local url="$1" scheme rest userinfo hostpart user pass
+  scheme="${url%%://*}"
+  rest="${url#*://}"
+  safe_url="$url"
+  if [[ "$rest" != *@* ]]; then return; fi
+  userinfo="${rest%%@*}"
+  hostpart="${rest#*@}"
+  if [[ "$userinfo" != *:* ]]; then return; fi
+  user="${userinfo%%:*}"
+  pass="${userinfo#*:}"
+  # Percent-decoded, then : and \ escaped as the password file wants.
+  pass="$(printf '%b' "${pass//%/\\x}")"
+  pass="${pass//\\/\\\\}"
+  pass="${pass//:/\\:}"
+  local decoded_user
+  decoded_user="$(printf '%b' "${user//%/\\x}")"
+  decoded_user="${decoded_user//\\/\\\\}"
+  decoded_user="${decoded_user//:/\\:}"
+  passfile="$(mktemp)"
+  chmod 600 "$passfile"
+  printf '*:*:*:%s:%s\n' "$decoded_user" "$pass" > "$passfile"
+  export PGPASSFILE="$passfile"
+  safe_url="$scheme://$user@$hostpart"
+}
+
 file="${1:-}"
 url="${RESTORE_DATABASE_URL:-}"
 if [[ -z "$file" || ! -f "$file" || -z "$url" ]]; then
   echo "Usage: RESTORE_DATABASE_URL=postgres://... $0 <backup file>" >&2
   exit 2
 fi
+trap 'cleanup_passfile' EXIT
+full_url="$url"
+without_password "$url"
+url="$safe_url"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/../../.." && pwd)"
 psql_() { psql --no-psqlrc --no-password --quiet --tuples-only --no-align --set ON_ERROR_STOP=1 "$url" "$@"; }
@@ -68,7 +103,8 @@ else
   echo "Migrations: the backup lacks ${missing[*]}."
 fi
 if [[ -n "${DATABASE_URL:-}" ]]; then
-  ADMIN_DATABASE_URL="$url" DATABASE_URL="$DATABASE_URL" node "$root/scripts/migrate.mjs"
+  # Through the environment, which only this user can read, as the server itself reads it.
+  ADMIN_DATABASE_URL="$full_url" DATABASE_URL="$DATABASE_URL" node "$root/scripts/migrate.mjs"
   echo "Migrations ran, and jumlisha_app has its password."
 else
   echo "Set DATABASE_URL and run again, or run npm run db:migrate against it, before starting the server."
