@@ -43,7 +43,7 @@ export interface ShiftOpened {
  * Offline: the device checks the password against what it keeps for a manager who has signed in on
  * it before; the server records it as `offline` and shows it to the owner.
  */
-export type ApprovalAction = 'discount_above_limit' | 'reference_used_before';
+export type ApprovalAction = 'discount_above_limit' | 'reference_used_before' | 'refund' | 'close_shift';
 
 export interface ApprovalAsk {
   action: ApprovalAction;
@@ -143,6 +143,8 @@ export interface Sale {
   approvals: Approval[];
   /** The parked sale it came from, if any. */
   parkedSaleId: string | null;
+  /** The new sale of a swap: the return it is paid from in part (phase 5). Payments cover total − credit. */
+  credit?: import('./day.js').SaleCredit | null;
 }
 
 export interface SaleSaved {

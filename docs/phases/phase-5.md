@@ -1,0 +1,30 @@
+# Phase 5: Money control
+
+Journeys D3, D4, A5 and A6. Written by the Lead on 31 December 2026. The shared shapes are in `packages/shared/src/day.ts`, with `returnValue()` in `money.ts` and the approvals `refund` and `close_shift` in `sales.ts`.
+
+## Decisions made for this phase
+
+1. **Returns of a sale made on this device work without internet**, as `rules.md` says. A sale from another device needs internet to find.
+2. **A return gives back what was really paid.** Each line's paid total (after its share of the sale discount) is shared over its units by `returnValue()`, so returning a line in parts always adds up to its total.
+3. **A swap is a return plus a new sale** that is paid in part from the return (`Sale.credit`). The customer pays or gets back only the difference. The first sale never changes. A manager or owner approves only when money goes out.
+4. **Closing the day works without internet.** The device counts by note and saves the count, then shows what it expected from its own records. The server recomputes it and its answer wins; if they differ, it is shown under "Needs your attention". The server never sends an expected amount before the count is saved.
+5. **A cashier counts their own till; a manager or owner approves the close.** A difference needs an explanation.
+6. **"Needs your attention"** lists offline approvals, owner's own refunds, sales by someone whose role was removed, closing and count differences, and payment references used twice.
+7. **Today and Sales** are for the owner and managers. Profit is shown only to those who may see it. With one branch, a manager sees the whole shop.
+8. **Settings (More):** business details printed on the slip (name, phone, address, TIN, footer), devices and removing one, people and roles (built), download everything as a zip of CSV files (owner, audited), and "How it looks" for everyone, kept on the device.
+9. **Backups:** a nightly database dump and a written restore, tested by hand on an empty server. The phone bottom bar (Today, Sales, Stock, More) comes in this phase.
+
+## Tasks
+
+| # | Task | Agent |
+| --- | --- | --- |
+| 1 | Shared shapes | Lead |
+| 2 | Returns and swaps, cash in and out, counting and closing a shift, Today, Sales and a sale's detail, "Needs your attention", business details, devices, the download, backups | Server |
+| 3 | Returns, cash movements and closing on the device, sent through the waiting list; the expected amount from the device's own records | Offline and devices |
+| 4 | Screens for D3, D4, A5 and A6, and the phone bottom bar | Interface |
+| 5 | Tests: Close the day, Return, Discounted return, Swap, Own refund, and the rest of Stage 2 | Tester |
+| 6 | Review | Security reviewer |
+
+## Finished when
+
+Every remaining Stage 2 test in `tests.md` passes. Two checks are by hand and are Joseph's: a practice week that ends with cash and stock that match, and restoring yesterday's backup to an empty server.
