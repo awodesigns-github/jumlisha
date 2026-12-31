@@ -1,9 +1,9 @@
 import { Body, Controller, Get, HttpCode, Inject, Post, Req, Res } from '@nestjs/common';
-import type { CodeSent, Me, PasswordResetStarted, SignInResult } from '@jumlisha/shared';
+import type { ApiError, CodeSent, Me, PasswordResetStarted, SignInResult } from '@jumlisha/shared';
 import type { Response } from 'express';
 import type pg from 'pg';
 import { Database, enterBusiness } from '../database.js';
-import { fail, takenRefusal } from '../common/errors.js';
+import { ApiException, fail, takenRefusal } from '../common/errors.js';
 import * as check from '../common/validate.js';
 import { addDevice, audit, readMe } from '../people/me.js';
 import { AuthService, type ResetPayload } from './auth.service.js';
@@ -80,7 +80,7 @@ export class AuthController {
         await enterBusiness(db, businessId);
         await addDevice(db, deviceId);
         await audit(db, { action: 'register', personId, deviceId, address, targetId: businessId });
-        return readMe(db, personId, businessId);
+        return readMe(db, personId, businessId, deviceId);
       });
     } catch (error) {
       takenRefusal(error);
@@ -166,7 +166,7 @@ export class AuthController {
 
   @Get('me')
   async me(@Session() session: Auth): Promise<Me> {
-    return this.database.outside((db) => readMe(db, session.personId, session.business?.id ?? null));
+    return this.database.outside((db) => readMe(db, session.personId, session.business?.id ?? null, session.deviceId));
   }
 
   /** Chooses the business the session works in. Only one where the person is active. */
@@ -176,12 +176,16 @@ export class AuthController {
     const businessId = check.uuid(check.object(body).businessId);
     return this.database.outside(async (db) => {
       const { rows } = await db.query<{ ok: boolean }>('select session_set_business($1, $2) as ok', [session.sessionId, businessId]);
-      if (!rows[0]!.ok) throw fail('not_allowed');
+      if (!rows[0]!.ok) {
+        const { rows: removed } = await db.query('select from device_removed_from($1) as b where b = $2', [session.deviceId, businessId]);
+        if (removed.length) throw new ApiException({ code: 'not_allowed', reason: 'device_removed' } as ApiError & { reason: string }, 403);
+        throw fail('not_allowed');
+      }
       // session_set_business has just checked the person is active there.
       await enterBusiness(db, businessId);
       await addDevice(db, session.deviceId);
       await audit(db, { action: 'sign_in', personId: session.personId, deviceId: session.deviceId, address });
-      return readMe(db, session.personId, businessId);
+      return readMe(db, session.personId, businessId, session.deviceId);
     });
   }
 
@@ -258,7 +262,7 @@ export class AuthController {
         await addDevice(db, deviceId);
         await audit(db, { action, personId, deviceId, address });
       }
-      return readMe(db, personId, businessId);
+      return readMe(db, personId, businessId, deviceId);
     };
     return outer ? work(outer) : this.database.outside(work);
   }

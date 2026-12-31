@@ -185,9 +185,19 @@ export const sw: Text = {
     waitingNoticeTitle: 'Mmiliki lazima athibitishe',
     waitingNoticeDetail: 'Tumemwambia mmiliki. Ukurasa huu utabadilika wenyewe akimaliza.',
   },
+  update: {
+    // Needs a native speaker's check.
+    ready: 'Toleo jipya la Jumlisha liko tayari',
+    take: 'Sasisha',
+  },
   business: {
     chooseTitle: 'Biashara ipi?',
     chooseIntro: 'Unaweza kubadilisha baadaye.',
+    // Needs a native speaker's check.
+    removedTitle: 'Kifaa hiki kiliondolewa',
+    removedIntro: 'Mmiliki wa {business} aliondoa kifaa hiki. Kiweke tena kama kifaa kipya: utaingia tena kwa namba kutoka barua pepe yako, kisha mmiliki au meneja anaweza kukifanya kaunta.',
+    removedRow: 'Kifaa hiki kiliondolewa',
+    setUpAgain: 'Weka tena',
     waitingTitle: 'Unamsubiri mmiliki',
     waitingDetail: 'Mmiliki wa {business} lazima akuthibitishe kama {roles}. Ukurasa huu utabadilika wenyewe akimaliza.',
   },
@@ -1639,6 +1649,8 @@ export const sw: Text = {
     noTill: 'Si kaunta',
     // Needs a native speaker's check.
     makeTill: 'Fanya kaunta',
+    systemUnknown: 'Mfumo haujulikani',
+    tillSince: 'Kaunta tangu {time}',
     makeTitle: 'Kufanya {name} kuwa kaunta?',
     makeIntro: 'Mauzo yake yanapata namba zake za risiti. Mhudumu wa malipo anaweza kuanza kuuza, hata bila intaneti.',
     made: 'Kaunta {n} imefanywa',

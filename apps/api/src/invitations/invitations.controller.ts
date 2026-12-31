@@ -182,7 +182,7 @@ export class InvitationsController {
         const joined = await this.accept(db, hash, personId);
         const businessId = await startSession(db, response, personId, deviceId, joined.status === 'active' ? joined.businessId : null);
         await this.recordJoin(db, joined, personId, deviceId, address);
-        return readMe(db, personId, businessId);
+        return readMe(db, personId, businessId, deviceId);
       });
     } catch (error) {
       takenRefusal(error);
@@ -202,7 +202,7 @@ export class InvitationsController {
         if (rows[0]!.ok) businessId = joined.businessId;
       }
       await this.recordJoin(db, joined, session.personId, session.deviceId, address);
-      return readMe(db, session.personId, businessId);
+      return readMe(db, session.personId, businessId, session.deviceId);
     });
   }
 

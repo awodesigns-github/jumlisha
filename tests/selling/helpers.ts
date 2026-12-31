@@ -14,8 +14,9 @@ export * from '../products/helpers.js';
  * Signs a person in on a device, with the code from the outbox when the device is new to them.
  * Each new device costs one code, and a contact may have 5 an hour, so tests keep to few devices.
  */
-export async function signInOn(deviceId: string, person: Person): Promise<Client> {
+export async function signInOn(deviceId: string, person: Person, agent?: string): Promise<Client> {
   const client = new Client(deviceId);
+  if (agent) client.agent = agent;
   const first = await signIn(client, person.email, person.password);
   expect(first.status, JSON.stringify(first.body)).toBe(200);
   if (first.body.status === 'needs_code') {

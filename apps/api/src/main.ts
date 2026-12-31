@@ -3,6 +3,7 @@ import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import cookieParser from 'cookie-parser';
 import express from 'express';
+import { requestAgent } from './common/system.js';
 import type { NextFunction, Request, Response } from 'express';
 import { settings } from './settings.js';
 import { AppModule } from './app.module.js';
@@ -11,6 +12,8 @@ import { IMPORT_BYTES_MAX } from './stock/imports.controller.js';
 // Only JSON bodies: no form bodies, so a plain HTML form on another site cannot post here.
 const app = await NestFactory.create<NestExpressApplication>(AppModule, { logger: ['error', 'warn'], bodyParser: false });
 app.setGlobalPrefix('api');
+// The User-Agent of the request, for the system shown in the Devices list (common/system.ts).
+app.use((request: Request, _response: Response, next: NextFunction) => requestAgent.run(request.headers['user-agent'] ?? '', next));
 app.use((request: Request, response: Response, next: NextFunction) => {
   const changes = !['GET', 'HEAD', 'OPTIONS'].includes(request.method);
   const hasBody = (request.headers['content-length'] ?? '0') !== '0' || request.headers['transfer-encoding'] !== undefined;

@@ -557,7 +557,7 @@ async function giveTill(db: pg.PoolClient, deviceId: string, name: string | null
     } else if (name) {
       await db.query('update till set name = coalesce(name, $2) where id = $1', [tillId, name]);
     }
-    await db.query('update device set till_id = $2, name = coalesce($3, name) where id = $1', [deviceId, tillId, name]);
+    await db.query('update device set till_id = $2, till_at = now(), name = coalesce($3, name) where id = $1', [deviceId, tillId, name]);
     await audit(db, { action: 'till_added', personId: session.personId, deviceId: session.deviceId, address, targetId: tillId });
   }
   const { rows } = await db.query<{ id: string; number: number; name: string | null }>('select id, number, name from till where id = $1', [tillId]);

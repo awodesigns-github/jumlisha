@@ -78,3 +78,6 @@ Still left out, because they go against a decision or a rule: the branch field (
 
 - **Making a till from the Devices list:** the owner or a manager makes any device of the business a till from More → Devices, with an optional name (`POST /api/devices/:id/till`). Managers now see the Devices list; only the owner removes a device. A cashier on that device finds its till without a manager there (`GET /api/tills/this-device`), when Sell opens or with "Check again".
 - **Shelf check in a new shop:** every category is a shelf, also an empty one, so a helper can start scanning before the shop has products.
+- **Devices in more detail:** the Devices list shows each device's system, read from its browser (such as "Android 14, Chrome"), and when it was made a till. The system is only for telling devices apart and never decides a right.
+- **A removed device set up again:** a removed device stays removed under its id. Signing in on it says "This device was removed" and offers "Set up again": the app makes a new device id, the person signs in again with the email code, and the owner or a manager can make it a till again and remove it again. A till kept on the device for the old id is dropped.
+- **New versions:** the app says when a new version is ready and updates when tapped, never by itself during a sale. It looks for one every 30 minutes while open.

@@ -57,6 +57,8 @@ export interface Answer<T> {
 /** One browser on one device: its own cookie, device id and network address. */
 export class Client {
   cookie: string | null = null;
+  /** Sent as User-Agent when set, as a browser would. */
+  agent: string | null = null;
 
   /** `address` is sent as X-Forwarded-For. A made-up one is chosen when none is given. */
   constructor(
@@ -86,6 +88,7 @@ export class Client {
 
   async call<T = unknown>(method: string, path: string, body?: unknown): Promise<Answer<T>> {
     const headers: Record<string, string> = { 'x-forwarded-for': this.address };
+    if (this.agent) headers['user-agent'] = this.agent;
     if (body !== undefined) headers['content-type'] = 'application/json';
     if (this.cookie) headers.cookie = `${SESSION_COOKIE}=${this.cookie}`;
     const response = await fetch(`${baseUrl()}/api${path}`, {

@@ -231,6 +231,14 @@ export const api = {
 };
 
 /** The device id, made once and kept in this browser. */
+/**
+ * Forgets this device's id, so the next sign-in is a new device: for a device the business removed,
+ * which stays removed under its old id. The next sign-in asks for the email code again.
+ */
+export function newDeviceId(): void {
+  localStorage.setItem('jumlisha.deviceId', crypto.randomUUID());
+}
+
 export function deviceId(): string {
   const KEY = 'jumlisha.deviceId';
   let id = localStorage.getItem(KEY);
