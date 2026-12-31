@@ -28,3 +28,13 @@ Journeys D3, D4, A5 and A6. Written by the Lead on 31 December 2026. The shared 
 ## Finished when
 
 Every remaining Stage 2 test in `tests.md` passes. Two checks are by hand and are Joseph's: a practice week that ends with cash and stock that match, and restoring yesterday's backup to an empty server.
+
+## Decided while building
+
+- **A damaged return** adds a `return` movement and then a `damage` movement, so stock nets to zero and the loss stays in the history.
+- **A swap:** the return must reach the server first (the device sends it before the sale); otherwise the sale is refused with `no_return`. The credit equals the return's swap credit, and a return pays for one sale only. A swap worth 0 is refused.
+- **A till is counted once.** Anything made before the count by device time is accepted and flagged; anything at or after it is refused with `shift_counted`. The device also refuses new selling on a counted till until it is closed.
+- **Closing** is approved by a manager or owner; a manager may not approve their own close, an owner may. A difference needs an explanation.
+- **Profit** leaves out lines sold without a known cost.
+- **Removing a device** ends its sessions and approval keys and keeps its till number, so slip numbers never clash. The owner cannot remove the device they are using.
+- **Backups:** `apps/api/scripts/backup.sh` and `restore.sh`, see `docs/hosting.md`. A nightly backup on Railway needs storage outside Railway, which costs money, so it waits for Joseph.
