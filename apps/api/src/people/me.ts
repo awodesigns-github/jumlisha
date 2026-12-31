@@ -1,4 +1,5 @@
 import type { BusinessKind, CurrentBusiness, Language, Me, Role } from '@jumlisha/shared';
+import { requestAgent, systemOf } from '../common/system.js';
 import type pg from 'pg';
 import { enterBusiness } from '../database.js';
 
@@ -6,7 +7,7 @@ import { enterBusiness } from '../database.js';
  * Who is signed in. `businessId` is the session's business, or one the server read from the
  * database. It is only used if the person is active in it.
  */
-export async function readMe(db: pg.PoolClient, personId: string, businessId: string | null): Promise<Me> {
+export async function readMe(db: pg.PoolClient, personId: string, businessId: string | null, deviceId: string): Promise<Me> {
   const { rows: people } = await db.query<{ id: string; full_name: string; phone: string | null; email: string | null; language: Language }>(
     'select * from person_profile($1)',
     [personId],
@@ -18,6 +19,8 @@ export async function readMe(db: pg.PoolClient, personId: string, businessId: st
     [personId],
   );
   const active = rows.filter((row) => row.status === 'active');
+  const { rows: removed } = await db.query<{ id: string }>('select device_removed_from as id from device_removed_from($1)', [deviceId]);
+  const removedHere = new Set(removed.map((row) => row.id));
   let current: CurrentBusiness | null = null;
   const chosen = active.find((row) => row.id === businessId);
   if (chosen) {
@@ -35,7 +38,7 @@ export async function readMe(db: pg.PoolClient, personId: string, businessId: st
   }
   return {
     person: { id: person.id, fullName: person.full_name, phone: person.phone, email: person.email ?? '', language: person.language },
-    businesses: active.map((row) => ({ id: row.id, name: row.name, roles: row.roles })),
+    businesses: active.map((row) => ({ id: row.id, name: row.name, roles: row.roles, ...(removedHere.has(row.id) ? { deviceRemoved: true } : {}) })),
     waiting: rows.filter((row) => row.status === 'waiting').map((row) => ({ id: row.id, name: row.name, roles: row.roles })),
     current,
   };
@@ -77,5 +80,11 @@ export async function audit(db: pg.PoolClient, entry: AuditEntry): Promise<void>
 
 /** The device becomes known to the transaction's business, so the owner can see and remove it later. */
 export async function addDevice(db: pg.PoolClient, deviceId: string): Promise<void> {
-  await db.query('insert into device (id, business_id) values ($1, current_business()) on conflict do nothing', [deviceId]);
+  const system = systemOf(requestAgent.getStore());
+  await db.query(
+    `insert into device (id, business_id, system) values ($1, current_business(), $2)
+     on conflict (business_id, id) do update set system = coalesce(excluded.system, device.system)
+       where device.removed_at is null and device.system is distinct from coalesce(excluded.system, device.system)`,
+    [deviceId, system],
+  );
 }

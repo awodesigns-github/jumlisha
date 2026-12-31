@@ -7,7 +7,7 @@ import { Notice } from '../ui/notice';
 import { AppScreen, AuthScreen, CardList, CardRow } from '../ui/screen';
 import { fill, useText } from '../ui/text';
 import { lookOf, showLook } from '../ui/theme';
-import { api } from './api';
+import { api, newDeviceId } from './api';
 import { chooseProductCopy } from '../offline/products-copy';
 import { ErrorNotice, rolesText, useAction } from './parts';
 import { mayArrangeCategories, maySeeDay, shellOf } from './product-parts';
@@ -95,7 +95,9 @@ function ChooseBusiness({ me, onChosen }: { me: Me; onChosen?: () => void }) {
   const { t } = useText();
   const { setMe, signOut } = useSession();
   const { busy, failure, run } = useAction();
-  const only = me.businesses.length === 1 && !onChosen ? me.businesses[0] : undefined;
+  const [removedFrom, setRemovedFrom] = useState<string | null>(null);
+  const single = me.businesses.length === 1 && !onChosen ? me.businesses[0] : undefined;
+  const only = single && !single.deviceRemoved ? single : undefined;
 
   useEffect(() => {
     if (only) void run(async () => {
@@ -105,6 +107,8 @@ function ChooseBusiness({ me, onChosen }: { me: Me; onChosen?: () => void }) {
     // Runs once for a single business.
   }, [only?.id]);
 
+  if (single?.deviceRemoved) return <DeviceRemoved business={single.name} />;
+  if (removedFrom) return <DeviceRemoved business={removedFrom} />;
   if (only && !failure) return <div className="min-h-dvh bg-background" />;
   return (
     <AuthScreen
@@ -122,11 +126,13 @@ function ChooseBusiness({ me, onChosen }: { me: Me; onChosen?: () => void }) {
           <CardRow
             key={business.id}
             title={business.name}
-            detail={rolesText(t, business.roles)}
+            detail={business.deviceRemoved ? t.business.removedRow : rolesText(t, business.roles)}
             onClick={
               busy
                 ? undefined
-                : () =>
+                : business.deviceRemoved
+                  ? () => setRemovedFrom(business.name)
+                  : () =>
                     void run(async () => {
                       chooseProductCopy(null);
                       setMe(await api.chooseBusiness({ businessId: business.id }));
@@ -137,6 +143,42 @@ function ChooseBusiness({ me, onChosen }: { me: Me; onChosen?: () => void }) {
         ))}
       </CardList>
     </AuthScreen>
+  );
+}
+
+/**
+ * The business removed this device. It stays removed under its id, so it is set up again as a new
+ * device: a new id, sign in again with the email code, and the owner or a manager can make it a till.
+ */
+function DeviceRemoved({ business }: { business: string }) {
+  const { t } = useText();
+  const { signOut } = useSession();
+  const navigate = useNavigate();
+  return (
+    <AuthScreen
+      title={t.business.removedTitle}
+      intro={fill(t.business.removedIntro, { business })}
+      actions={
+        <>
+          <Button
+            variant="primary"
+            wide
+            onClick={() =>
+              void signOut().then((left) => {
+                if (!left) return;
+                newDeviceId();
+                void navigate('/sign-in', { replace: true });
+              })
+            }
+          >
+            {t.business.setUpAgain}
+          </Button>
+          <Button variant="quiet" wide onClick={() => void signOut()}>
+            {t.common.signOut}
+          </Button>
+        </>
+      }
+    />
   );
 }
 

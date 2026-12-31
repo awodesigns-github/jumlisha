@@ -27,12 +27,14 @@ import { ShelfCheckScreen } from './shelf-check';
 import { SignInScreen } from './sign-in';
 import { StockScreen } from './stock';
 import { SaleDetailScreen, SalesScreen, TodayScreen } from './today';
+import { UpdatePrompt } from './update';
 
 function Root() {
   return (
     <SessionProvider>
       <Outlet />
       <Toaster />
+      <UpdatePrompt />
     </SessionProvider>
   );
 }

@@ -362,8 +362,9 @@ async function readDevice(s: Store): Promise<void> {
   }
   const db = s.db;
   const change = db.transaction(['meta', 'shift', 'draft', 'waiting', 'aside', 'parked', 'sale', 'shiftCount', 'shiftClose']);
-  const [till, tillCount, shifts, draft, waiting, aside, parked] = await Promise.all([
+  const [kept, tillDevice, tillCount, shifts, draft, waiting, aside, parked] = await Promise.all([
     result(change.objectStore('meta').get('till') as IDBRequest<Till | undefined>),
+    result(change.objectStore('meta').get('tillDevice') as IDBRequest<string | undefined>),
     result(change.objectStore('meta').get('tillCount') as IDBRequest<number | undefined>),
     result(change.objectStore('shift').index('person').getAll(s.personId) as IDBRequest<KeptShift[]>),
     result(change.objectStore('draft').get(s.personId) as IDBRequest<Draft | undefined>),
@@ -371,6 +372,9 @@ async function readDevice(s: Store): Promise<void> {
     result(change.objectStore('aside').count()),
     result(change.objectStore('parked').getAll() as IDBRequest<KeptParked[]>),
   ]);
+  // A till kept for an earlier device id (one the business removed, set up again as a new device) is
+  // not this device's till; stores from before the id was kept have none and stay as they were.
+  const till = kept && (tillDevice === undefined || tillDevice === deviceId()) ? kept : undefined;
   // A draft whose sale was finished (a write raced the finish) is not brought back.
   const finished = draft ? await result(change.objectStore('sale').getKey(draft.id)) : undefined;
   const last = (till && shifts.filter((one) => one.tillId === till.id).sort((a, b) => a.deviceTime.localeCompare(b.deviceTime)).pop()) || null;
@@ -472,6 +476,7 @@ export async function openTill(name?: string): Promise<Till> {
   const change = strict(needDb(s), ['meta']);
   const saved = done(change);
   change.objectStore('meta').put(till, 'till');
+  change.objectStore('meta').put(deviceId(), 'tillDevice');
   change.objectStore('meta').put(count, 'tillCount');
   await saved;
   if (store !== s) return till;
@@ -500,6 +505,7 @@ export async function findTill(): Promise<Till | null> {
   const change = strict(needDb(s), ['meta']);
   const saved = done(change);
   change.objectStore('meta').put(till, 'till');
+  change.objectStore('meta').put(deviceId(), 'tillDevice');
   change.objectStore('meta').put(count, 'tillCount');
   await saved;
   if (store !== s) return till;

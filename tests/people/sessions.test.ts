@@ -86,7 +86,9 @@ describe('a removed device', () => {
     // There is no address to remove a device in phase 1, so the owner's removal is made in the database.
     await admin.query('update device set removed_at = now() where business_id = $1 and id = $2', [owner.me.current!.id, cashier.client.deviceId]);
     expect((await cashier.client.get<Me>('/me')).body.current).toBeNull();
-    expectRefused(await cashier.client.post('/business', { businessId: owner.me.current!.id }), 403, 'not_allowed');
+    // It says why, so the app can offer to set the device up again as a new one.
+    const chosen = await cashier.client.post('/business', { businessId: owner.me.current!.id });
+    expect({ status: chosen.status, body: chosen.body }).toEqual({ status: 403, body: { code: 'not_allowed', reason: 'device_removed' } });
     expect((await cashier.client.get<Me>('/me')).body.current).toBeNull();
   });
 });

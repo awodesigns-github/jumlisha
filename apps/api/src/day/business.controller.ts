@@ -193,14 +193,14 @@ export class BusinessController {
   async devices(@Session() session: Auth): Promise<DeviceRow[]> {
     const business = needRight(session, 'set_up_till');
     return this.database.inBusiness(business.id, async (db) => {
-      const { rows } = await db.query<{ id: string; name: string | null; last_seen: Date; till_number: number | null; last_sale_at: Date | null }>(
-        `select d.id, d.name, t.number as till_number, greatest(d.created_at, seen.last_seen) as last_seen,
+      const { rows } = await db.query<{ id: string; name: string | null; system: string | null; till_at: Date | null; last_seen: Date; till_number: number | null; last_sale_at: Date | null }>(
+        `select d.id, d.name, d.system, d.till_at, t.number as till_number, greatest(d.created_at, seen.last_seen) as last_seen,
            (select max(s.device_time) from sale s where s.device_id = d.id) as last_sale_at
          from device d left join till t on t.id = d.till_id left join device_last_seen() seen on seen.device_id = d.id
          where d.removed_at is null order by t.number nulls last, d.created_at, d.id`,
       );
       return rows.map((row) => ({
-        id: row.id, name: row.name ?? '', lastSeen: row.last_seen.toISOString(), tillNumber: row.till_number,
+        id: row.id, name: row.name ?? '', system: row.system, tillSince: row.till_number !== null ? (row.till_at?.toISOString() ?? null) : null, lastSeen: row.last_seen.toISOString(), tillNumber: row.till_number,
         lastSaleAt: row.last_sale_at?.toISOString() ?? null, isThisDevice: row.id === session.deviceId,
       }));
     });

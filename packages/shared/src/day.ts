@@ -236,6 +236,10 @@ export interface BusinessDetails {
 export interface DeviceRow {
   id: string;
   name: string;
+  /** The system it runs, from its browser, such as "Android 14, Chrome". Null when unknown. */
+  system: string | null;
+  /** When it was made a till; null when it is not a till. */
+  tillSince: string | null;
   lastSeen: string;
   tillNumber: number | null;
   /** Sales still to arrive cannot be known; this is the last sale the server has from it. */

@@ -130,7 +130,16 @@ export interface ChooseBusiness {
 export interface Me {
   person: { id: string; fullName: string; phone: string | null; email: string; language: Language };
   /** Every business the person belongs to and is active in. */
-  businesses: { id: string; name: string; roles: Role[] }[];
+  businesses: {
+    id: string;
+    name: string;
+    roles: Role[];
+    /**
+     * This device was removed from that business. The person signs in again on it as a new device
+     * (the app makes a new device id and asks for the email code), and it can then be made a till again.
+     */
+    deviceRemoved?: true;
+  }[];
   /** Businesses where a manager or owner role waits for an owner to confirm it. */
   waiting: { id: string; name: string; roles: Role[] }[];
   /** Null until one is chosen when there is more than one. */

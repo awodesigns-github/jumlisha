@@ -22,7 +22,8 @@ export default defineConfig({
     tailwindcss(),
     VitePWA({
       registerType: 'prompt',
-      injectRegister: 'script-defer',
+      // Registered by the app (screens/update.tsx), which offers a new version when one is ready.
+      injectRegister: false,
       workbox: { globPatterns: ['**/*.{js,css,html,svg,png,wasm}'], navigateFallbackDenylist: [/^\/api\//] },
       manifest: {
         name: 'Jumlisha',

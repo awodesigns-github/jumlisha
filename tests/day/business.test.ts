@@ -131,7 +131,7 @@ describe('Devices', () => {
     expect((await signIn(again, team.cashier.email, team.cashier.password)).status).toBe(200);
     const me = await again.get<Me>('/me');
     expect(me.body.current ?? null).toBeNull();
-    expectAnswer(await again.post('/business', { businessId }), 403, { code: 'not_allowed' });
+    expectAnswer(await again.post('/business', { businessId }), 403, { code: 'not_allowed', reason: 'device_removed' });
     const at: Seat = { client: again, till: { till: { id: tillId, number: 2, name: '' }, deviceId: managerDevice, next: 50, number: () => 50 } as never, shiftId: shift };
     const sale = makeSale(at, { lines: [{ product: item }] });
     expect((await send(at, { ...sale, approvals: [offlineApproval(key, sale.id, 'discount_above_limit', 0)] })).status).toBe(403);

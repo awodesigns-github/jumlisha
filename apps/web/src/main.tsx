@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import '../../../docs/tokens.css';
 import './base.css';
 import { App } from './screens/app';
+import { startServiceWorker } from './screens/update';
 import { followTheme } from './ui/theme';
 
 // The bare trial pages from phase 0. A build leaves them out unless it asks for them.
@@ -19,6 +20,7 @@ function trial(): ReactNode {
 }
 
 followTheme();
+startServiceWorker();
 const page = trial();
 
 createRoot(document.getElementById('root')!).render(

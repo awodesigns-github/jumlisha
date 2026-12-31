@@ -205,7 +205,13 @@ function Devices({ me, current }: { me: Me; current: CurrentBusiness }) {
                 key={device.id}
                 icon={<MonitorSmartphone size={24} aria-hidden />}
                 title={[nameOf(device), device.name && device.tillNumber !== null ? fill(t.devices.tillName, { n: device.tillNumber }) : ''].filter(Boolean).join(', ')}
-                detail={`${fill(t.devices.seen, { time: shopDayTime(device.lastSeen, language) })}. ${device.lastSaleAt ? fill(t.devices.lastSale, { time: shopDayTime(device.lastSaleAt, language) }) : t.devices.noSale}.`}
+                detail={
+                  <>
+                    <span className="block">{device.system ?? t.devices.systemUnknown}</span>
+                    {device.tillSince && <span className="block">{fill(t.devices.tillSince, { time: shopDayTime(device.tillSince, language) })}</span>}
+                    <span className="block">{`${fill(t.devices.seen, { time: shopDayTime(device.lastSeen, language) })}. ${device.lastSaleAt ? fill(t.devices.lastSale, { time: shopDayTime(device.lastSaleAt, language) }) : t.devices.noSale}.`}</span>
+                  </>
+                }
                 end={
                   <div className="flex flex-wrap items-center justify-end gap-8">
                     {device.tillNumber === null && (
