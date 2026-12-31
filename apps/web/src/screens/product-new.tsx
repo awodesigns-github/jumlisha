@@ -21,6 +21,8 @@ import { NotAllowed } from './not-allowed';
 import { ErrorNotice, useAction } from './parts';
 import { mayArrangeCategories, newId, panelFrame, phoneFrame, shellOf, spacedCode, type Frame } from './product-parts';
 import { keepProduct } from './products-data';
+import { readAmount } from './stock-parts';
+import { refreshStock } from '../offline/stock';
 
 type OptionKind = 'size' | 'colour' | 'flavour' | 'other';
 interface OptionDraft {
@@ -39,6 +41,8 @@ interface Draft {
   name: string;
   price: string;
   lowAt: string;
+  /** "How many now": an opening stock movement after saving (phase 4, decision 5). */
+  howMany: string;
   cost: string;
   categoryId?: string;
   categoryName?: string;
@@ -84,10 +88,12 @@ function NewProduct({ me, current }: { me: Me; current: CurrentBusiness }) {
   const scanned = readBarcode(params.get('barcode') ?? '');
   const mayCost = can(current.roles, 'see_cost');
   const [id] = useState(newId);
+  const [openingId] = useState(newId);
   const [draft, setDraft] = useState<Draft>({
     name: '',
     price: '',
     lowAt: '',
+    howMany: '',
     cost: '',
     isCounted: true,
     baseUnit: 'piece',
@@ -113,10 +119,13 @@ function NewProduct({ me, current }: { me: Me; current: CurrentBusiness }) {
   const optionsWrong = hasOptions && draft.options.some((option) => optionPrice(option) === null);
   const lowWrong = draft.lowAt.trim() !== '' && lowAt === null;
   const costWrong = mayCost && draft.cost.trim() !== '' && cost === null;
+  const asksHowMany = draft.isCounted && !hasOptions;
+  const howMany = asksHowMany && draft.howMany.trim() ? readAmount(draft.baseUnit, draft.howMany) : null;
+  const howManyWrong = asksHowMany && draft.howMany.trim() !== '' && howMany === null;
 
   const save = () => {
     setTried(true);
-    if (!draft.name.trim() || priceWrong || optionsWrong || lowWrong || costWrong || busy) return;
+    if (!draft.name.trim() || priceWrong || optionsWrong || lowWrong || costWrong || howManyWrong || busy) return;
     const unitPrice = draft.unit ? readWhole(draft.unit.price) : null;
     const contains = draft.unit ? readWhole(draft.unit.contains) : null;
     const body: ProductNew = {
@@ -147,6 +156,15 @@ function NewProduct({ me, current }: { me: Me; current: CurrentBusiness }) {
     void run(async () => {
       const saved = await api.addProduct(body);
       keepProduct(saved);
+      const variant = saved.variants[0];
+      if (howMany && variant) {
+        try {
+          await api.correct({ id: openingId, variantId: variant.id, quantity: howMany, reason: 'opening', note: null, deviceTime: new Date().toISOString() });
+          void refreshStock();
+        } catch {
+          say(t.newProduct.howManyFailed);
+        }
+      }
       say(fill(t.newProduct.savedToast, { name: saved.name }));
       await navigate(`/products/${saved.id}`, { replace: true });
     });
@@ -303,6 +321,16 @@ function NewProduct({ me, current }: { me: Me; current: CurrentBusiness }) {
             hint={t.newProduct.lowAtHint}
             error={tried && lowWrong ? t.newProduct.numberWrong : undefined}
           />
+          {asksHowMany && (
+            <TextField
+              label={draft.baseUnit === 'gram' ? t.newProduct.howManyKg : draft.baseUnit === 'millilitre' ? t.newProduct.howManyLitres : t.newProduct.howMany}
+              inputMode={draft.baseUnit === 'piece' ? 'numeric' : 'decimal'}
+              value={draft.howMany}
+              onChange={(event) => change({ howMany: event.target.value })}
+              hint={t.newProduct.howManyHint}
+              error={tried && howManyWrong ? t.newProduct.numberWrong : undefined}
+            />
+          )}
         </div>
         {tried && optionsWrong && <Notice tone="problem" title={t.newProduct.priceWrong} detail={t.options.title} />}
         <p className="type-body text-muted-foreground">{t.newProduct.optional}</p>

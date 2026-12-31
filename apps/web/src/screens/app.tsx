@@ -3,10 +3,14 @@ import { TextProvider } from '../ui/text';
 import { Toaster } from '../ui/toast';
 import { BarcodeScreen } from './barcode';
 import { CategoriesScreen } from './categories';
+import { CountScreen } from './count';
+import { DeliveryScreen } from './delivery';
 import { ForgotScreen } from './forgot';
 import { HomeScreen } from './home';
+import { ImportScreen } from './import';
 import { InviteScreen } from './invite';
 import { LockedScreen } from './locked';
+import { PricesScreen, SwitchScreen } from './onboarding';
 import { PeopleScreen } from './people';
 import { PayScreen } from './pay';
 import { NewProductScreen } from './product-new';
@@ -16,7 +20,9 @@ import { RolesScreen } from './roles';
 import { SellScreen } from './sell';
 import { SessionProvider } from './session';
 import { SettingsScreen } from './settings';
+import { ShelfCheckScreen } from './shelf-check';
 import { SignInScreen } from './sign-in';
+import { StockScreen } from './stock';
 
 function Root() {
   return (
@@ -50,6 +56,13 @@ const router = createBrowserRouter(
         { path: '/categories', element: <CategoriesScreen /> },
         { path: '/sell', element: <SellScreen /> },
         { path: '/pay', element: <PayScreen /> },
+        { path: '/stock', element: <StockScreen /> },
+        { path: '/deliveries/new', element: <DeliveryScreen /> },
+        { path: '/counts/:id', element: <CountScreen /> },
+        { path: '/import', element: <ImportScreen /> },
+        { path: '/shelf-check', element: <ShelfCheckScreen /> },
+        { path: '/shelf-check/prices', element: <PricesScreen /> },
+        { path: '/switch', element: <SwitchScreen /> },
         { path: '*', element: <HomeScreen /> },
       ],
     },

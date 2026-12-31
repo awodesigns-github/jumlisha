@@ -9,7 +9,7 @@ import { Connection } from '../ui/sell';
 import { clock, fill, useText } from '../ui/text';
 import type { Text } from '../ui/text/en';
 import { useOnline } from '../offline/server';
-import { askApproval, setAsideList, stockLeft, type ApprovalResult, type DraftLine, type SetAside } from '../offline/sale-store';
+import { askApproval, saleNumberText, setAsideList, stockLeft, type ApprovalResult, type DraftLine, type SetAside } from '../offline/sale-store';
 import type { SlipWords } from '../devices/slip';
 
 /** The words the slip module draws with, from the text file of the language shown. */
@@ -203,9 +203,17 @@ export function DeviceSalesSheet({ open, onClose, waiting }: { open: boolean; on
 function asideTitle(t: Text, entry: SetAside): string {
   if (entry.kind === 'sale') {
     const sale = entry.body as Partial<Sale>;
-    return `${fill(t.deviceSales.sale, { n: sale.number ?? '' })}, TSh ${formatShillings(sale.total ?? 0)}`;
+    const number = sale.number === undefined ? '' : saleNumberText({ number: sale.number, isPractice: sale.isPractice ?? false });
+    return `${fill(t.deviceSales.sale, { n: number })}, TSh ${formatShillings(sale.total ?? 0)}`;
   }
-  return entry.kind === 'shift' ? t.deviceSales.shift : t.deviceSales.parked;
+  const titles: Record<Exclude<SetAside['kind'], 'sale'>, string> = {
+    shift: t.deviceSales.shift,
+    parked: t.deviceSales.parked,
+    count: t.deviceSales.count,
+    countLines: t.deviceSales.countLine,
+    shelfCheck: t.deviceSales.shelfCheck,
+  };
+  return titles[entry.kind];
 }
 
 function reasonText(t: Text, reason: string): string {

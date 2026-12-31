@@ -1,5 +1,5 @@
 import { can, canAttach, type CurrentBusiness, type Me, type Member, type Role } from '@jumlisha/shared';
-import { TriangleAlert, User } from 'lucide-react';
+import { CircleCheck, Lock, TriangleAlert, User, Users } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { Button, TextButton } from '../ui/button';
@@ -15,6 +15,8 @@ import { api, asFailure, type ApiFailure } from './api';
 import { NotAllowed } from './not-allowed';
 import { ErrorNotice, SHOWN_ROLES, rightsLost, rolesText, useAction } from './parts';
 import { SignedIn } from './home';
+import { shellOf } from './product-parts';
+import { dateText } from './stock-parts';
 
 /** A4: screens 8.1 to 8.7 on a phone and 8.10 on a laptop. */
 export function PeopleScreen() {
@@ -55,7 +57,7 @@ type Open =
   | null;
 
 function People({ me, current }: { me: Me; current: CurrentBusiness }) {
-  const { t } = useText();
+  const { t, language } = useText();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const { members, failure, load } = useMembers();
@@ -71,6 +73,11 @@ function People({ me, current }: { me: Me; current: CurrentBusiness }) {
       <Button variant="primary" onClick={() => setOpen({ kind: 'add' })}>
         {t.people.add}
       </Button>
+      {can(current.roles, 'invite_anyone') && (
+        <Button variant="secondary" onClick={() => setParams({ helper: '1' })}>
+          {t.helper.invite}
+        </Button>
+      )}
       {can(current.roles, 'invite_cashier_or_stock_keeper') && (
         <Button variant="secondary" onClick={() => void navigate('/roles')}>
           {t.people.seeRoles}
@@ -99,7 +106,9 @@ function People({ me, current }: { me: Me; current: CurrentBusiness }) {
                   <span className="shape type-card flex size-48 shrink-0 items-center justify-center bg-muted text-foreground">{initialsOf(member.fullName, '@')}</span>
                   <span className="flex min-w-0 flex-1 flex-col">
                     <span className="type-strong break-words text-foreground">{nameOf(member)}</span>
-                    <span className="type-small text-muted-foreground">{rolesText(t, member.roles)}</span>
+                    <span className="type-small text-muted-foreground">
+                      {member.endsAt ? `${rolesText(t, member.roles)}. ${fill(t.helper.endsOn, { date: dateText(member.endsAt, language) })}` : rolesText(t, member.roles)}
+                    </span>
                   </span>
                   <StatusBadge member={member} />
                 </button>
@@ -148,7 +157,7 @@ function People({ me, current }: { me: Me; current: CurrentBusiness }) {
     <>
       {selected ? (
         <div className="lg:hidden">
-          <AppScreen title={nameOf(selected)} back="/people" initials={initialsOf(me.person.fullName)} canSeePeople>
+          <AppScreen title={nameOf(selected)} back="/people" {...shellOf(me, current)}>
             <Person member={selected} {...shared} />
           </AppScreen>
         </div>
@@ -159,8 +168,7 @@ function People({ me, current }: { me: Me; current: CurrentBusiness }) {
           back="/"
           aside={count}
           actions={actions}
-          initials={initialsOf(me.person.fullName)}
-          canSeePeople
+          {...shellOf(me, current)}
           panel={
             <div className="flex flex-1 flex-col gap-16 p-24">
               {selected ? (
@@ -178,6 +186,7 @@ function People({ me, current }: { me: Me; current: CurrentBusiness }) {
         </AppScreen>
       </div>
       <AddPerson open={open?.kind === 'add'} onClose={() => setOpen(null)} current={current} reload={load} />
+      {can(current.roles, 'invite_anyone') && <InviteHelper open={params.get('helper') === '1'} onClose={() => setParams({}, { replace: true })} reload={load} />}
       {selected && open?.kind === 'detach' && <Detach member={selected} role={open.role} onClose={() => setOpen(null)} reload={load} />}
       {selected && open?.kind === 'remove' && <Remove member={selected} current={current} onClose={() => setOpen(null)} reload={load} onRemoved={() => choose(null)} />}
       {selected && open?.kind === 'confirm' && <Confirm member={selected} onClose={() => setOpen(null)} reload={load} />}
@@ -516,4 +525,84 @@ function AddPerson({ open, onClose, current, reload }: { open: boolean; onClose:
       <p className="type-small text-muted-foreground">{t.people.inviteNote}</p>
     </Sheet>
   );
+}
+
+/** Screen 11.13: an onboarding helper, with the day their access ends. Owner only; the server checks it too. */
+function InviteHelper({ open, onClose, reload }: { open: boolean; onClose: () => void; reload: () => Promise<void> }) {
+  const { t } = useText();
+  const [contact, setContact] = useState('');
+  const [ends, setEnds] = useState(() => dayInput(Date.now() + 9 * 86_400_000));
+  const [tried, setTried] = useState(false);
+  const { busy, failure, run } = useAction();
+  const email = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact.trim());
+  // The end of the chosen day, in this device's time.
+  const endsAt = /^\d{4}-\d{2}-\d{2}$/.test(ends) ? new Date(`${ends}T23:59:59`) : null;
+  const endsWrong = !endsAt || Number.isNaN(endsAt.getTime()) || endsAt.getTime() <= Date.now();
+
+  const close = () => {
+    setContact('');
+    setTried(false);
+    onClose();
+  };
+  const send = () => {
+    setTried(true);
+    if (!email || endsWrong || busy) return;
+    void run(async () => {
+      const sent = await api.invite({ contact: contact.trim(), roles: ['onboarding_helper'], endsAt: endsAt!.toISOString() });
+      await reload();
+      say(fill(t.people.sentToast, { time: clock(sent.expiresAt) }));
+      close();
+    });
+  };
+
+  return (
+    <Sheet
+      open={open}
+      onOpenChange={(next) => !next && close()}
+      title={t.helper.title}
+      actions={
+        <>
+          <Button variant="primary" wide disabled={busy} onClick={send}>
+            {t.people.send}
+          </Button>
+          <Button variant="quiet" wide onClick={close}>
+            {t.common.cancel}
+          </Button>
+        </>
+      }
+    >
+      <ErrorNotice failure={failure} />
+      <TextField
+        label={t.people.contact}
+        autoComplete="off"
+        autoCapitalize="none"
+        inputMode="email"
+        value={contact}
+        onChange={(event) => setContact(event.target.value)}
+        hint={t.people.contactHint}
+        error={tried && !email ? t.people.contactWrong : undefined}
+      />
+      <CardList>
+        <CardRow icon={<Users size={24} aria-hidden />} title={t.helper.role} detail={t.roleNames.onboarding_helper} />
+        <CardRow icon={<CircleCheck size={24} aria-hidden />} title={t.helper.can} detail={t.helper.canDetail} />
+        <CardRow icon={<Lock size={24} aria-hidden />} title={t.helper.cannot} detail={t.helper.cannotDetail} />
+      </CardList>
+      <TextField
+        label={t.helper.ends}
+        type="date"
+        min={dayInput(Date.now() + 86_400_000)}
+        value={ends}
+        onChange={(event) => setEnds(event.target.value)}
+        hint={t.helper.endsHint}
+        error={tried && endsWrong ? t.helper.endsWrong : undefined}
+      />
+      <p className="type-small text-muted-foreground">{t.people.inviteNote}</p>
+    </Sheet>
+  );
+}
+
+/** A day as the date field wants it: 2027-01-09, in this device's time. */
+function dayInput(ms: number): string {
+  const at = new Date(ms);
+  return `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, '0')}-${String(at.getDate()).padStart(2, '0')}`;
 }

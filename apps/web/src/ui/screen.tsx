@@ -1,4 +1,4 @@
-import { ArrowLeft, ChevronRight, Package, Store, Users } from 'lucide-react';
+import { ArrowLeft, ChevronRight, Package, ScanBarcode, Store, Users } from 'lucide-react';
 import type { FormEvent, ReactNode } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router';
 import { LogoMark, LogoMobile, Logo, PanelLogo, PatternBand } from './brand';
@@ -81,19 +81,44 @@ interface AppScreenProps {
   initials: string;
   canSeePeople: boolean;
   canSell?: boolean;
+  canSeeStock?: boolean;
+  canCheckShelves?: boolean;
+}
+
+interface RailProps {
+  initials: string;
+  canSeePeople: boolean;
+  canSell?: boolean;
+  /** Stock, deliveries, counts, imports and the switch. */
+  canSeeStock?: boolean;
+  /** A helper, who sees the shelf check but not stock. */
+  canCheckShelves?: boolean;
 }
 
 /** The side rail of a laptop and a tablet. People see only the areas they may use. */
-export function Rail({ initials, canSeePeople, canSell }: { initials: string; canSeePeople: boolean; canSell?: boolean }) {
+export function Rail({ initials, canSeePeople, canSell, canSeeStock, canCheckShelves }: RailProps) {
   const { t } = useText();
   return (
     <nav aria-label={t.common.appName} className="hidden w-[96px] shrink-0 flex-col items-center gap-16 border-r border-border bg-card py-16 lg:flex">
       <NavLink to="/" aria-label={t.common.home}>
         <LogoMark />
       </NavLink>
-      {canSell && <RailItem to="/sell" label={t.common.sell} icon={<Store size={24} aria-hidden />} also="/pay" />}
-      <RailItem to="/products" label={t.common.products} icon={<Package size={24} aria-hidden />} also="/categories" />
-      {canSeePeople && <RailItem to="/people" label={t.common.people} icon={<Users size={24} aria-hidden />} also="/roles" />}
+      {canSell && <RailItem to="/sell" label={t.common.sell} icon={<Store size={24} aria-hidden />} also={['/pay']} />}
+      {/* As on "Stock on a laptop": Stock holds products, deliveries, counts and bringing a shop in. */}
+      {canSeeStock ? (
+        <RailItem
+          to="/stock"
+          label={t.common.stock}
+          icon={<Package size={24} aria-hidden />}
+          also={['/products', '/categories', '/deliveries', '/counts', '/import', '/shelf-check', '/switch']}
+        />
+      ) : (
+        <>
+          {canCheckShelves && <RailItem to="/shelf-check" label={t.common.shelfCheck} icon={<ScanBarcode size={24} aria-hidden />} />}
+          <RailItem to="/products" label={t.common.products} icon={<Package size={24} aria-hidden />} also={['/categories']} />
+        </>
+      )}
+      {canSeePeople && <RailItem to="/people" label={t.common.people} icon={<Users size={24} aria-hidden />} also={['/roles']} />}
       <NavLink to="/settings" className="mt-auto flex flex-col items-center gap-2">
         <span className="shape type-label-small flex size-40 items-center justify-center bg-muted text-foreground">{initials}</span>
         <span className="sr-only">{t.settings.title}</span>
@@ -103,12 +128,12 @@ export function Rail({ initials, canSeePeople, canSell }: { initials: string; ca
 }
 
 /** Signed-in screens: a band and a title on a phone, a side rail on a laptop. */
-export function AppScreen({ title, back, aside, children, actions, panel, initials, canSeePeople, canSell }: AppScreenProps) {
+export function AppScreen({ title, back, aside, children, actions, panel, initials, canSeePeople, canSell, canSeeStock, canCheckShelves }: AppScreenProps) {
   const { t } = useText();
   const navigate = useNavigate();
   return (
     <div className="flex min-h-dvh bg-background">
-      <Rail initials={initials} canSeePeople={canSeePeople} canSell={canSell} />
+      <Rail initials={initials} canSeePeople={canSeePeople} canSell={canSell} canSeeStock={canSeeStock} canCheckShelves={canCheckShelves} />
       <div className="flex min-w-0 flex-1 flex-col">
         <PatternBand size="slim" className="lg:hidden" />
         <main className="flex flex-1 flex-col lg:flex-row">
@@ -136,12 +161,12 @@ export function AppScreen({ title, back, aside, children, actions, panel, initia
 }
 
 /** Figma "Navigation item" (6:271). */
-function RailItem({ to, label, icon, also }: { to: string; label: string; icon: ReactNode; also?: string }) {
+function RailItem({ to, label, icon, also = [] }: { to: string; label: string; icon: ReactNode; also?: readonly string[] }) {
   const { pathname } = useLocation();
   return (
     <NavLink to={to} className="flex h-64 w-full flex-col items-center justify-center gap-2">
       {({ isActive }) => {
-        const on = isActive || (also !== undefined && pathname.startsWith(also));
+        const on = isActive || also.some((start) => pathname.startsWith(start));
         return (
           <>
             <span className={cn('shape flex h-32 w-48 items-center justify-center', on ? 'bg-primary text-primary-foreground' : 'text-muted-foreground')}>{icon}</span>
