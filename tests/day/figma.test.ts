@@ -277,10 +277,11 @@ describe('attention seen', () => {
     const seen = all.body.needsAttention.find((one) => one.id === itemId)!;
     expect(seen.seen).toMatchObject({ byName: team.manager.me.person.fullName });
     expect(Number.isNaN(new Date(seen.seen!.at).getTime())).toBe(false);
-    // Another business cannot mark it, and it stays unseen there anyway.
+    // An item the business does not have, or another business's, is not found and nothing is kept.
+    expectAnswer(await team.owner.client.post(`/attention/own_refund:${randomUUID()}/seen`), 404, { code: 'not_found' });
     const other = await registerOwner();
-    expectAnswer(await other.client.post(`/attention/own_refund:${randomUUID()}/seen`), 204);
-    expect((await admin.query('select business_id from attention_seen where seen_by = $1', [other.me.person.id])).rows).toEqual([{ business_id: other.me.current!.id }]);
+    expectAnswer(await other.client.post(`/attention/${itemId}/seen`), 404, { code: 'not_found' });
+    expect((await admin.query('select from attention_seen where seen_by = $1', [other.me.person.id])).rowCount).toBe(0);
   });
 });
 
@@ -323,11 +324,12 @@ describe('business B cannot reach A through the new addresses', () => {
     const countA = (await admin.query('select id from stock_count where business_id = $1 limit 1', [businessId])).rows[0]?.id ?? randomUUID();
     expectAnswer(await b.client.post(`/counts/${countA}/reasons`, { lines: [{ variantId: water.variants[0]!.id, reason: 'stolen', note: null }] }), 404, { code: 'not_found' });
     expectAnswer(await b.client.get(`/sales/${sale.id}`), 404, { code: 'not_found' });
-    // Marking A's item from B records it in B only, and A still sees it.
+    // B cannot mark A's item: it is not found there, and A still sees it.
     const ret = makeReturn(owner, { sale, lines: [{ index: 0, quantity: 1 }] });
     ret.approvals = [await approve(owner, ret.id, 'refund', team.owner, outOf(ret))];
     await giveBack(owner, ret, true);
-    expectAnswer(await b.client.post(`/attention/own_refund:${ret.id}/seen`), 204);
+    expectAnswer(await b.client.post(`/attention/own_refund:${ret.id}/seen`), 404, { code: 'not_found' });
+    expect((await admin.query('select from attention_seen where item_id = $1', [`own_refund:${ret.id}`])).rowCount).toBe(0);
     expect((await team.owner.client.get<Today>('/today')).body.needsAttention.map((one) => one.id)).toContain(`own_refund:${ret.id}`);
     for (const file of ['products', 'sales', 'payments', 'people']) {
       const text = (await download(b.client, `/export/${file}.csv`)).bytes.toString('utf8');

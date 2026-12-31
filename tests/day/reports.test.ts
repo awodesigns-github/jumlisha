@@ -60,7 +60,8 @@ describe('Today', () => {
       expect(today.body).toMatchObject({
         date: shopDate(),
         sales: { total: 45_000, count: 4 },
-        byMethod: [{ method: 'card', amount: 10_000 }, { method: 'cash', amount: 17_000 }, { method: 'mobile_money', amount: 18_000 }],
+        // Cash is taken less change, less the 2,500 given back in cash.
+        byMethod: [{ method: 'card', amount: 10_000 }, { method: 'cash', amount: 14_500 }, { method: 'mobile_money', amount: 18_000 }],
         returns: { total: 2_500, count: 1 },
         discounts: 1_000,
         // (5,000 − 3,600) + (18,000 − 12,000) + (19,000 − 14,000), less the water back (2,500 − 1,800).
