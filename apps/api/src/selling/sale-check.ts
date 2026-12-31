@@ -60,9 +60,14 @@ export interface SaleIn {
   change: number;
   approvals: ApprovalIn[];
   parkedSaleId: string | null;
+  /** The swap's return that pays part of this sale. The payments cover total − amount. */
+  credit: { returnId: string; amount: number } | null;
 }
 
-export const APPROVAL_ACTIONS: readonly ApprovalAction[] = ['discount_above_limit', 'reference_used_before'];
+/** Every action a manager or owner may approve at a till. */
+export const APPROVAL_ACTIONS: readonly ApprovalAction[] = ['discount_above_limit', 'reference_used_before', 'refund', 'close_shift'];
+/** The ones a sale carries. */
+export const SALE_APPROVAL_ACTIONS: readonly ApprovalAction[] = ['discount_above_limit', 'reference_used_before'];
 
 /** A time the device wrote, as an ISO text. */
 export function deviceTime(value: unknown): Date {
@@ -104,7 +109,7 @@ export function readLines(value: unknown): LineIn[] {
   return lines;
 }
 
-function readPayment(value: unknown): PaymentIn {
+export function readPayment(value: unknown): PaymentIn {
   const one = check.object(value);
   if (!PAYMENT_METHODS.includes(one.method as PaymentMethod)) throw fail('invalid');
   const method = one.method as PaymentMethod;
@@ -113,9 +118,9 @@ function readPayment(value: unknown): PaymentIn {
   return { id: check.uuid(one.id), method, amount: whole(one.amount, 1), reference: ref };
 }
 
-function readApproval(value: unknown): ApprovalIn {
+export function readApproval(value: unknown, allowed: readonly ApprovalAction[]): ApprovalIn {
   const one = check.object(value);
-  if (!APPROVAL_ACTIONS.includes(one.action as ApprovalAction)) throw fail('invalid');
+  if (!allowed.includes(one.action as ApprovalAction)) throw fail('invalid');
   if (one.method !== 'online' && one.method !== 'offline') throw fail('invalid');
   // Checked with the sale: one that is missing or does not verify refuses it with approval_invalid.
   const token = typeof one.token === 'string' && one.token.length <= 128 ? one.token : '';
@@ -132,7 +137,12 @@ export function readSale(body: unknown): SaleIn {
   const input = check.object(body);
   if (typeof input.isPractice !== 'boolean') throw fail('invalid');
   const payments = list(input.payments, 10).map(readPayment);
-  const approvals = list(input.approvals ?? [], 4).map(readApproval);
+  const approvals = list(input.approvals ?? [], 4).map((one) => readApproval(one, SALE_APPROVAL_ACTIONS));
+  let credit: SaleIn['credit'] = null;
+  if (input.credit !== undefined && input.credit !== null) {
+    const given = check.object(input.credit);
+    credit = { returnId: check.uuid(given.returnId), amount: whole(given.amount, 1) };
+  }
   const sale: SaleIn = {
     id: check.uuid(input.id),
     tillId: check.uuid(input.tillId),
@@ -147,7 +157,10 @@ export function readSale(body: unknown): SaleIn {
     change: money(input.change),
     approvals,
     parkedSaleId: optional(input.parkedSaleId, nullable(check.uuid)) ?? null,
+    credit,
   };
+  // A practice sale is never paid from a return.
+  if (credit && sale.isPractice) throw fail('invalid');
   const ids = [sale.id, ...sale.lines.map((one) => one.id), ...payments.map((one) => one.id), ...approvals.map((one) => one.id)];
   if (new Set(ids).size !== ids.length) throw fail('invalid');
   return sale;
@@ -184,10 +197,14 @@ export function checkSums(sale: SaleIn): Sums {
   const shares = findShares(totals, sale.lines.map((line) => line.discount), sale.saleDiscount);
   if (!shares) throw refuse('invalid', 'sale_discount');
 
+  // A swap's sale is paid in part from its return: the payments cover what is left.
+  const credit = sale.credit?.amount ?? 0;
+  if (credit > sale.total) throw refuse('invalid', 'credit');
+  const due = sale.total - credit;
   const paid = sale.payments.reduce((a, b) => a + b.amount, 0);
   const notCash = sale.payments.filter((one) => one.method !== 'cash').reduce((a, b) => a + b.amount, 0);
-  // Only cash may be more than the total, and the difference is the change.
-  if (notCash > sale.total || paid - sale.total !== sale.change || sale.change < 0) throw refuse('invalid', 'payments');
+  // Only cash may be more than what is due, and the difference is the change.
+  if (notCash > due || paid - due !== sale.change || sale.change < 0) throw refuse('invalid', 'payments');
   if (!Number.isSafeInteger(subtotal) || subtotal > 2_147_483_647) throw refuse('invalid', 'line_total');
   return { subtotal, discount: subtotal - sale.total };
 }

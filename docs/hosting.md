@@ -21,6 +21,16 @@ Secrets are made by Railway (`${{secret()}}`) and live only in the service setti
 
 Never set `OFFLINE_TRIAL`, `SMS_OUTBOX` or `INSECURE_COOKIE` on Railway. A wrong `TRUST_PROXY` breaks the limits on tries: too high lets anyone pretend to be another address, too low makes everyone share one.
 
+## Backups
+
+Two scripts in `apps/api/scripts`, written in phase 5. Tested on 31 December 2026 against the local database: a backup restored into a new empty database came back with the same businesses, sales and returns, every table still forcing row-level security, and every migration.
+
+- **`backup.sh [folder]`** dumps the whole database with `pg_dump` in custom format to `jumlisha-<UTC time>.dump`, written under another name until `pg_restore` can read it. It needs `BACKUP_DATABASE_URL` (or `ADMIN_DATABASE_URL`) for a superuser or a role with `BYPASSRLS`: every table forces row-level security, so any other user would dump nothing and the script stops. `KEEP_DAYS=n` deletes that folder's backups older than n days; without it nothing is deleted. A backup holds password hashes and personal details: keep it private and encrypted at rest.
+- **`restore.sh <file>`** restores into an **empty** database given by `RESTORE_DATABASE_URL` (a superuser on the new server), and refuses a database that has any tables. It makes the roles `jumlisha_app` and `jumlisha_definer` first if the server lacks them, restores in one transaction, checks that row-level security came back, and lists the migrations the backup lacks. With `DATABASE_URL` set for the new server it runs them and sets the app's password, as a release does.
+- `pg_restore` must be the same major version as the `pg_dump` that wrote the file, or newer.
+
+**On Railway (proposed, nothing is set up yet).** A cron service in the project, from this repository, with the `postgres:17` tools, running `backup.sh` every night at 02:00 East Africa Time (`0 23 * * *` in UTC), with `BACKUP_DATABASE_URL` set to the Postgres service's own superuser address over the private network. The file goes to storage outside Railway (an S3-compatible bucket), because a Railway volume is lost with its project; that is a paid service, so Joseph chooses it. Railway's own volume backups for the Postgres service can be turned on as well. Restoring yesterday's backup to an empty server by hand is Joseph's check in `docs/tests.md`.
+
 ## Cost
 
 The Hobby plan includes $5 of use a month. Four small services that do not sleep cost about $5 to $10 a month. The server does not sleep, because the app reaches it over the private network.

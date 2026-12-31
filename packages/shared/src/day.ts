@@ -103,6 +103,8 @@ export interface ShiftCount {
   byNote: { note: (typeof DENOMINATIONS)[number]; count: number }[];
   counted: number;
   deviceTime: string;
+  /** The device's own expected figure, sent after the count is saved; a different server figure raises count_difference. */
+  expected?: number;
 }
 
 export interface ShiftCounted {
@@ -176,6 +178,7 @@ export interface SalesPage {
 export interface SaleDetail extends SaleForReturn {
   byName: string;
   payments: Payment[];
+  /** approvedBy is the approver's name. */
   approvals: { action: string; approvedBy: string; method: 'online' | 'offline' }[];
   returns: { id: string; deviceTime: string; value: number; byName: string }[];
 }

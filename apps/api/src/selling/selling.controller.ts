@@ -11,16 +11,18 @@ import { AuthService } from '../auth/auth.service.js';
 import { Address, type Auth, Session, needRight } from '../auth/session.js';
 import { addDevice, audit } from '../people/me.js';
 import { money, optional } from '../products/products.js';
-import { newDeviceKey, offlineApprovalMatches } from './device-keys.js';
+import { shiftTakes } from '../day/cash.js';
+import { checkApprovals, keepOfflineApprovals } from './approvals.js';
+import { newDeviceKey } from './device-keys.js';
 import {
-  APPROVAL_ACTIONS, type SaleIn, approvalToken, checkSums, deviceTime, readLines, readSale, reference, refuse, tokenMatches,
+  APPROVAL_ACTIONS, type SaleIn, approvalToken, checkSums, deviceTime, readLines, readSale, reference, refuse,
 } from './sale-check.js';
 
 const SELLING_ROLES: readonly Role[] = ['cashier', 'manager', 'owner'];
 const MAX_WHOLE = 2_147_483_647;
 
 /** Who sends a sale or a shift, and what the owner should look at because of who it is. */
-interface Seller {
+export interface Seller {
   businessId: string;
   roles: readonly Role[];
   flags: string[];
@@ -35,7 +37,7 @@ interface Seller {
  * for what the device made before that change. Later ones are refused with role_removed, so the
  * device keeps them aside. Everyone else without the right is refused.
  */
-async function seller(database: Database, auth: Auth | undefined, right: Right, madeAt: Date): Promise<Seller> {
+export async function seller(database: Database, auth: Auth | undefined, right: Right, madeAt: Date): Promise<Seller> {
   if (!auth) throw fail('not_signed_in');
   if (auth.business && can(auth.business.roles, right)) return { businessId: auth.business.id, roles: auth.business.roles, flags: [] };
   const businessId = auth.business?.id ?? auth.formerBusinessId;
@@ -57,7 +59,7 @@ async function seller(database: Database, auth: Auth | undefined, right: Right, 
 }
 
 /** An id the device made that another row has, perhaps in another business. */
-function clashRefusal(error: unknown): never {
+export function clashRefusal(error: unknown): never {
   const code = (error as { code?: string }).code;
   if (code === '23505') throw refuse('invalid', 'id_used', 409);
   if (code === '23503' || code === '23514') throw refuse('invalid', 'rule');
@@ -65,7 +67,7 @@ function clashRefusal(error: unknown): never {
 }
 
 /** The till this device is, in the transaction's business, or a refusal. */
-async function deviceTill(db: pg.PoolClient, deviceId: string, tillId: string): Promise<{ branchId: string }> {
+export async function deviceTill(db: pg.PoolClient, deviceId: string, tillId: string): Promise<{ branchId: string }> {
   const { rows } = await db.query<{ branch_id: string }>(
     `select t.branch_id from device d join till t on t.id = d.till_id
      where d.id = $1 and d.till_id = $2 and d.removed_at is null`,
@@ -271,25 +273,29 @@ export class SellingController {
         if (live[0]?.is_live) throw refuse('not_allowed', 'practice_after_live');
       }
       const { branchId } = await deviceTill(db, session.deviceId, sale.tillId);
-      const shift = await db.query('select from shift where id = $1 and till_id = $2', [sale.shiftId, sale.tillId]);
-      if (!shift.rowCount) throw refuse('invalid', 'no_shift');
-
       const flags = [...who.flags];
+      // Phase 5: nothing made after the shift was counted joins it.
+      await shiftTakes(db, sale.shiftId, sale.tillId, sale.deviceTime, flags);
+      if (sale.credit) await this.checkCredit(db, sale);
       const { lines, shortfall } = await this.checkLines(db, sale, flags);
       const needed = new Set<ApprovalAction>();
       const discount = sums.discount + shortfall;
       if (discount > (await this.discountLimit(db, who.roles, sums.subtotal + shortfall))) needed.add('discount_above_limit');
       if (await this.referenceUsed(db, sale)) needed.add('reference_used_before');
-      await this.checkApprovals(db, sale, who.businessId, session.personId, session.deviceId, needed, flags);
+      await checkApprovals(db, {
+        targetId: sale.id, approvals: sale.approvals, businessId: who.businessId, askedBy: session.personId,
+        deviceId: session.deviceId, needed, flags,
+      });
       if (sale.isPractice) flags.push('practice');
 
       const added = await db.query(
         `insert into sale (id, business_id, till_id, shift_id, number, person_id, is_practice, subtotal, sale_discount, total,
-                           change, parked_sale_id, flags, device_id, device_time)
-         values ($1, current_business(), $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) on conflict do nothing`,
+                           change, parked_sale_id, flags, device_id, device_time, credit_return_id, credit_amount)
+         values ($1, current_business(), $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) on conflict do nothing`,
         [
           sale.id, sale.tillId, sale.shiftId, sale.number, session.personId, sale.isPractice, sums.subtotal, sale.saleDiscount,
           sale.total, sale.change, sale.parkedSaleId, flags.filter((flag) => flag !== 'practice'), session.deviceId, sale.deviceTime,
+          sale.credit?.returnId ?? null, sale.credit?.amount ?? 0,
         ],
       );
       if (!added.rowCount) {
@@ -320,13 +326,7 @@ export class SellingController {
           [payment.id, sale.id, payment.method, payment.amount, payment.reference],
         );
       }
-      for (const approval of sale.approvals.filter((one) => one.method === 'offline')) {
-        await db.query(
-          `insert into approval (id, business_id, action, target_id, asked_by, approved_by, method, device_id, device_time)
-           values ($1, current_business(), $2, $3, $4, $5, 'offline', $6, $7)`,
-          [approval.id, approval.action, sale.id, session.personId, approval.approvedBy, session.deviceId, sale.deviceTime],
-        );
-      }
+      await keepOfflineApprovals(db, sale.approvals, sale.id, session.personId, session.deviceId, sale.deviceTime);
       // A practice sale never touches stock. Otherwise one movement for each line, in base units.
       if (!sale.isPractice) {
         for (const [position, line] of sale.lines.entries()) {
@@ -451,44 +451,19 @@ export class SellingController {
   }
 
   /**
-   * Every needed approval must be there. An online one carries the server's token for this sale
-   * and approver. An offline one was checked by the device: it is kept and the sale is flagged.
+   * The return a swap's sale is paid from: kept already (the device sends the return first, as it
+   * was made first), made as a swap for this very sale, and the credit is the whole of the return's
+   * swap credit. Only one sale is ever paid from a return (index sale_credit_once).
    */
-  /**
-   * Every needed approval must be there. An online one carries the server's token for this sale
-   * and approver. An offline one carries the device's signature with the approver's key for this
-   * device; it is kept and the sale is flagged. Either way the approver must be a manager or owner
-   * now, and a manager never approves their own sale.
-   */
-  private async checkApprovals(
-    db: pg.PoolClient, sale: SaleIn, businessId: string, sellerId: string, deviceId: string, needed: Set<ApprovalAction>, flags: string[],
-  ): Promise<void> {
-    for (const approval of sale.approvals) {
-      const { rows } = await db.query<{ roles: Role[] }>(
-        `select roles from membership where person_id = $1 and status = 'active' and (ends_at is null or ends_at > now())`,
-        [approval.approvedBy],
-      );
-      const roles = rows[0]?.roles ?? [];
-      const isOwner = roles.includes('owner');
-      const mayApprove = (isOwner || roles.includes('manager')) && (isOwner || approval.approvedBy !== sellerId);
-      if (approval.method === 'online') {
-        const signed = tokenMatches(approval.token, approval.id, businessId, approval.action, sale.id, approval.approvedBy);
-        const { rowCount } = await db.query(
-          `select from approval where id = $1 and target_id = $2 and action = $3 and approved_by = $4 and method = 'online'`,
-          [approval.id, sale.id, approval.action, approval.approvedBy],
-        );
-        if (!signed || !rowCount) throw refuse('not_allowed', 'approval_token');
-        if (!mayApprove) throw refuse('not_allowed', 'approval_invalid');
-      } else {
-        const device = await db.query('select from device where id = $1 and removed_at is null', [deviceId]);
-        const signed = await offlineApprovalMatches(db, approval.token, approval.id, sale.id, approval.action, approval.approvedBy, deviceId);
-        if (!signed || !mayApprove || !device.rowCount) throw refuse('not_allowed', 'approval_invalid');
-        flags.push('offline_approval');
-      }
-      needed.delete(approval.action);
-    }
-    const missing = [...needed];
-    if (missing.length) throw refuse('not_allowed', `approval_needed:${missing.join(',')}`);
+  private async checkCredit(db: pg.PoolClient, sale: SaleIn): Promise<void> {
+    const credit = sale.credit!;
+    const { rows } = await db.query<{ swap_sale_id: string | null; swap_credit: number }>(
+      'select swap_sale_id, swap_credit from sale_return where id = $1',
+      [credit.returnId],
+    );
+    const found = rows[0];
+    if (!found) throw refuse('invalid', 'no_return');
+    if (found.swap_sale_id !== sale.id || credit.amount !== found.swap_credit) throw refuse('invalid', 'credit');
   }
 
   /** Has a mobile money, card or bank reference been used by a real sale before? */
