@@ -49,6 +49,7 @@ jobs:
       - run: npm run test:people
       - run: npm run test:products
       - run: npm run test:selling
+      - run: npm run test:stock
       - run: npm run build:trials
       - run: npx playwright install --with-deps webkit
       - name: Offline and scanning trials

@@ -53,6 +53,7 @@ Stock on hand is the sum of `stock_movement`. A saved total may be kept for spee
 | See cost price | No | When receiving | Yes | Yes | No |
 | See profit | No | No | Yes | Yes | No |
 | Import a list | No | No | Yes | Yes | No |
+| Check the shelves | No | Yes | Yes | Yes | Yes, until their end date |
 | Invite people, attach roles | No | No | Cashier and stock keeper only | Yes | No |
 | Change business details, remove devices, download data | No | No | No | Yes | No |
 

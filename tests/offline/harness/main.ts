@@ -8,7 +8,11 @@ import { createRoot } from 'react-dom/client';
 import * as sales from '../../../apps/web/src/offline/sale-store';
 import * as copy from '../../../apps/web/src/offline/products-copy';
 import * as signIn from '../../../apps/web/src/offline/offline-sign-in';
+// Phase 4: counts on the device, the file reader for imports, and the stock copy.
+import * as counts from '../../../apps/web/src/offline/count-store';
+import * as imports from '../../../apps/web/src/offline/import-file';
+import * as stock from '../../../apps/web/src/offline/stock-copy';
 import { SaleTrial } from '../../../apps/web/src/offline/sale-trial';
 
-Object.assign(window, { lib: { copy, sales, signIn } });
+Object.assign(window, { lib: { copy, sales, signIn, counts, imports, stock } });
 createRoot(document.getElementById('root')!).render(createElement(SaleTrial));

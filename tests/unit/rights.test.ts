@@ -22,6 +22,8 @@ const table: Record<Right, string> = {
   invite_anyone: 'N N N Y N',
   // Phase 3, docs/phases/phase-3.md and sales.ts: making a device a till is for manager or owner.
   set_up_till: 'N N Y Y N',
+  // Not a row of rules.md yet: from docs/phases/phase-4.md (B1), helper while their end date has not passed.
+  check_shelves: 'N Y Y Y Y',
   run_business: 'N N N Y N',
 };
 

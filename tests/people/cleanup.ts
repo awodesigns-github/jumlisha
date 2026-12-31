@@ -20,6 +20,15 @@ export async function removeMade(admin: pg.Pool, made: Made): Promise<void> {
   const steps: [string, unknown[]][] = [
     ['delete from audit_event where business_id = any($1) or created_by = any($2)', [businesses, people]],
     // Phase 3: selling. Only ever added for the app, so only the admin user can take them away.
+    // Phase 4: stock and bringing in a shop. Before stock_movement, variant, unit, category and person.
+    ['delete from price_suggestion where business_id = any($1) or suggested_by = any($2)', [businesses, people]],
+    ['delete from shelf_check where business_id = any($1) or checked_by = any($2)', [businesses, people]],
+    ['delete from count_line where business_id = any($1) or created_by = any($2)', [businesses, people]],
+    ['delete from stock_count where business_id = any($1) or opened_by = any($2)', [businesses, people]],
+    ['delete from delivery_line where business_id = any($1)', [businesses]],
+    ['delete from delivery where business_id = any($1) or created_by = any($2)', [businesses, people]],
+    ['delete from import_row where business_id = any($1)', [businesses]],
+    ['delete from import_batch where business_id = any($1) or created_by = any($2)', [businesses, people]],
     ['delete from stock_movement where business_id = any($1)', [businesses]],
     ['delete from payment where business_id = any($1)', [businesses]],
     ['delete from sale_line where business_id = any($1)', [businesses]],
