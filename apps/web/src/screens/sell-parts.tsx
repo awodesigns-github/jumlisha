@@ -78,7 +78,7 @@ export function OnlineLabel({ waiting }: { waiting: number }) {
   return <Connection offline={!online} label={label} />;
 }
 
-type Why = Exclude<ApprovalResult, { ok: true }>['why'];
+type Why = Exclude<ApprovalResult, { ok: true }>['why'] | 'server';
 
 /**
  * A manager or owner signs on this till for one action on the open sale. It never changes who is
@@ -111,6 +111,10 @@ export function ApproveSheet({ action, open, onClose, onApproved }: { action: Ap
         return;
       }
       setWhy(result.why);
+    } catch {
+      // The server answered with an error. The offline check is only for no answer at all.
+      setPassword('');
+      setWhy('server');
     } finally {
       setBusy(false);
     }

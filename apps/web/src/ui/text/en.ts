@@ -96,7 +96,7 @@ export const en = {
     notYou: 'Not you? Sign in as someone else',
     offlineTitle: 'This needs the internet',
     offlineLocked: 'Too many wrong tries without internet. Connect, then unlock.',
-    offlineExpired: 'This device has been without internet for 14 days. Connect, then unlock.',
+    offlineExpired: 'This needs the internet: the device has been offline for 14 days, or its clock was changed. Connect, then unlock.',
     offlineNone: 'You have not signed in on this device with internet yet. Connect, then unlock.',
   },
   register: {
@@ -686,6 +686,7 @@ export const en = {
       locked: { title: 'Too many wrong tries without internet', detail: 'Approving needs the internet now.' },
       expired: { title: 'This needs the internet', detail: 'This manager has not been online on this device for 14 days.' },
       unknown_offline: { title: 'This needs the internet', detail: 'Without internet, only a manager who signed in on this device before can approve.' },
+      server: { title: 'Something went wrong', detail: 'The approval was not saved. Try again.' },
     },
   },
   pay: {

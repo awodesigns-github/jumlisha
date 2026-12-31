@@ -39,8 +39,17 @@ function set(next: 'online' | 'offline'): void {
   listeners.forEach((listener) => listener());
 }
 
+const answerListeners = new Set<(at: number) => void>();
+
+/** Called each time our server answers, with the device time. For the clock check of offline unlock. */
+export function onServerAnswer(listener: (at: number) => void): () => void {
+  answerListeners.add(listener);
+  return () => answerListeners.delete(listener);
+}
+
 function heard(): void {
   lastAnswer = Date.now();
+  answerListeners.forEach((listener) => listener(lastAnswer));
   bad = 0;
   if (++good >= 2) set('online');
 }

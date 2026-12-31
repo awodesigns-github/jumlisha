@@ -331,7 +331,7 @@ export function saleOf(draft: Draft, shiftId: string, number: number, deviceTime
     total: totals.total,
     payments: draft.payments.map(({ id, method, amount, reference }) => ({ id, method, amount, reference })),
     change: totals.change,
-    approvals: draft.approvals.map((one) => (one.method === 'online' ? one : { id: one.id, action: one.action, approvedBy: one.approvedBy, method: 'offline' })),
+    approvals: draft.approvals.map(({ id, action, approvedBy, method, token }) => ({ id, action, approvedBy, method, token })),
     parkedSaleId: draft.parkedSaleId,
   };
 }

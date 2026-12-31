@@ -520,8 +520,11 @@ export type ApprovalResult =
   | { ok: false; why: 'wrong_sign_in' | 'paused' | 'not_allowed' | 'locked' | 'expired' | 'unknown_offline' };
 
 /**
- * A manager or owner signs for one action on the open sale. Online through POST /api/approvals;
- * when our server does not answer, against the key kept for a manager who signed in on this device.
+ * A manager or owner signs for one action on the open sale. Online through POST /api/approvals.
+ * Only when our server gives no answer at all (no network, or no answer in 10 seconds) is the
+ * password checked on the device, against the sealed DeviceKey of a manager who signed in or
+ * approved here before; the approval is then signed with that key for the server to check.
+ * A refusal is final. A server error throws SaleStoreError('server'), and nothing is checked offline.
  * It never changes who is signed in.
  */
 export async function askApproval(action: ApprovalAction, login: string, password: string): Promise<ApprovalResult> {
@@ -531,7 +534,7 @@ export async function askApproval(action: ApprovalAction, login: string, passwor
   if (answer.answered) {
     if (answer.status === 200) {
       const token = answer.body as ApprovalToken;
-      void rememberApprover(token.approvedBy, login, s.businessId, password);
+      if (token.deviceKey) void rememberApprover(token.deviceKey, login, s.businessId, password);
       const approval: Approval = { id: token.approvalId, action, approvedBy: token.approvedBy, method: 'online', token: token.token };
       if (store === s && s.draft.id === saleId) change(withApproval(s.draft, approval));
       return { ok: true, approval, method: 'online' };
@@ -540,7 +543,7 @@ export async function askApproval(action: ApprovalAction, login: string, passwor
     if (code === 'paused') return { ok: false, why: 'paused' };
     if (code === 'not_allowed') return { ok: false, why: 'not_allowed' };
     if (code === 'wrong_sign_in') return { ok: false, why: 'wrong_sign_in' };
-    // The server failed in another way: fall through to the device.
+    throw new SaleStoreError('server');
   }
   const checked = await checkApproverOffline(login, password, s.businessId);
   if (!checked.ok) {
@@ -548,7 +551,9 @@ export async function askApproval(action: ApprovalAction, login: string, passwor
     return { ok: false, why };
   }
   if (checked.personId === s.personId && !checked.isOwner) return { ok: false, why: 'not_allowed' };
-  const approval: Approval = { id: crypto.randomUUID(), action, approvedBy: checked.personId, method: 'offline' };
+  const id = crypto.randomUUID();
+  const token = await checked.sign(`${id}|${saleId}|${action}|${checked.personId}|${deviceId()}`);
+  const approval: Approval = { id, action, approvedBy: checked.personId, method: 'offline', token };
   if (store === s && s.draft.id === saleId) change(withApproval(s.draft, approval));
   return { ok: true, approval, method: 'offline' };
 }

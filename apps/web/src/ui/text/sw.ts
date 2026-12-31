@@ -107,7 +107,7 @@ export const sw: Text = {
     // NEEDS A NATIVE SPEAKER'S CHECK (phase 3).
     offlineTitle: 'Hii inahitaji intaneti',
     offlineLocked: 'Majaribio mengi yasiyo sahihi bila intaneti. Unganisha, kisha fungua.',
-    offlineExpired: 'Kifaa hiki kimekaa bila intaneti siku 14. Unganisha, kisha fungua.',
+    offlineExpired: 'Hii inahitaji intaneti: kifaa kimekaa bila intaneti siku 14, au saa yake imebadilishwa. Unganisha, kisha fungua.',
     offlineNone: 'Bado hujaingia kwenye kifaa hiki ukiwa na intaneti. Unganisha, kisha fungua.',
   },
   register: {
@@ -704,6 +704,8 @@ export const sw: Text = {
       locked: { title: 'Majaribio mengi yasiyo sahihi bila intaneti', detail: 'Kukubali sasa kunahitaji intaneti.' },
       expired: { title: 'Hii inahitaji intaneti', detail: 'Meneja huyu hajawa mtandaoni kwenye kifaa hiki kwa siku 14.' },
       unknown_offline: { title: 'Hii inahitaji intaneti', detail: 'Bila intaneti, ni meneja aliyewahi kuingia kwenye kifaa hiki tu anayeweza kukubali.' },
+      // Needs a native speaker's check.
+      server: { title: 'Kuna hitilafu', detail: 'Idhini haikuhifadhiwa. Jaribu tena.' },
     },
   },
   pay: {
