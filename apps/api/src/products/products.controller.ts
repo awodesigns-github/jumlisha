@@ -9,24 +9,12 @@ import * as check from '../common/validate.js';
 import { Address, type Auth, Session, inBusiness, needRight } from '../auth/session.js';
 import { audit } from '../people/me.js';
 import {
-  addBarcode, barcode, baseUnit, bool, list, loadProduct, loadProducts, money, nullable, optional, touchProduct,
+  addBarcode, barcode, baseUnit, bool, changedProducts, list, loadProduct, loadProducts, readCursor, settleReady, money, nullable, optional, touchProduct,
   uniqueRefusal, whole,
 } from './products.js';
 
 const NAME_MAX = 120;
 const TAX_MAX = 50;
-const PAGE_SIZE = 500;
-/**
- * A change is written at the time its transaction starts, and may become visible a little later.
- * The cursor never moves past this many seconds ago, so a late one is still sent.
- */
-const SETTLE_SECONDS = 10;
-const START_CURSOR = '0_00000000-0000-0000-0000-000000000000';
-/** Microseconds since 1970, then the last product id. */
-const CURSOR = /^(0|[1-9]\d{0,16})_([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
-/** The year 3000 in microseconds: any cursor past it was never given out. */
-const CURSOR_MAX = 32_503_680_000_000_000n;
-
 interface NewVariant {
   id: string;
   optionValues: Record<string, string>;
@@ -119,31 +107,12 @@ export class ProductsController {
   @Get('products')
   async page(@Query('since') since: unknown, @Session() session: Auth): Promise<ProductPage> {
     const business = inBusiness(session);
-    const start = since === undefined || since === '' ? START_CURSOR : since;
-    if (typeof start !== 'string') throw fail('invalid');
-    const match = CURSOR.exec(start);
-    if (!match || BigInt(match[1]!) > CURSOR_MAX) throw fail('invalid');
-    const [, micros, lastId] = match as unknown as [string, string, string];
+    const cursor = readCursor(since);
     return this.database.inBusiness(business.id, async (db) => {
-      const { rows } = await db.query<{ id: string; at: string; settled: string }>(
-        `select id, (extract(epoch from updated_at) * 1000000)::bigint::text as at,
-           (extract(epoch from now() - make_interval(secs => $4)) * 1000000)::bigint::text as settled
-         from product
-         where (updated_at, id) > (timestamptz 'epoch' + $1::bigint * interval '1 microsecond', $2::uuid)
-         order by updated_at, id limit $3`,
-        [micros, lastId, PAGE_SIZE + 1, SETTLE_SECONDS],
-      );
-      const more = rows.length > PAGE_SIZE;
-      const page = rows.slice(0, PAGE_SIZE);
-      const last = page.at(-1);
-      let cursor = start;
-      if (last && more) cursor = `${last.at}_${last.id}`;
-      else if (last) {
-        cursor = BigInt(last.at) < BigInt(last.settled) ? `${last.at}_${last.id}` : `${last.settled}_${START_CURSOR.slice(2)}`;
-      }
-      const products = await loadProducts(db, page.map((row) => row.id), business.roles);
+      const page = await changedProducts(db, cursor);
+      const products = await loadProducts(db, page.ids, business.roles);
       // Removing products is not in phase 2, so nothing is ever removed.
-      return { businessId: business.id, products, removed: [], cursor, more };
+      return { businessId: business.id, products, removed: [], cursor: page.cursor, more: page.more };
     });
   }
 
@@ -240,6 +209,11 @@ export class ProductsController {
 
     // Cost is set only by someone who may see it.
     if (!seeCost && variants.some((one) => one.cost !== null)) throw fail('not_allowed');
+    // Phase 4, decision 4: a helper only suggests prices. Their product waits as needs_price, with
+    // no price until the owner accepts one, so nothing they type reaches the till. A unit is a
+    // price too, so a helper adds none.
+    const suggests = can(business.roles, 'suggest_price') && !can(business.roles, 'change_price');
+    if (suggests && units.length > 0) throw fail('not_allowed');
     const codes = [...variants, ...units].flatMap((one) => (one.barcode ? [one.barcode] : []));
     if (new Set(codes).size !== codes.length) throw fail('invalid');
 
@@ -248,9 +222,9 @@ export class ProductsController {
         if (categoryId !== undefined) await this.needCategory(db, categoryId);
         const added = await db.query(
           `insert into product (id, business_id, name, category_id, base_unit, is_counted, low_at, tax_category, status, created_by, device_id)
-           values ($1, current_business(), $2, coalesce($3, (select id from category where is_default)), $4, $5, $6, $7, 'ready', $8, $9)
+           values ($1, current_business(), $2, coalesce($3, (select id from category where is_default)), $4, $5, $6, $7, $8, $9, $10)
            on conflict do nothing`,
-          [id, name, categoryId ?? null, unit, isCounted, lowAt, taxCategory, session.personId, session.deviceId],
+          [id, name, categoryId ?? null, unit, isCounted, lowAt, taxCategory, suggests ? 'needs_price' : 'ready', session.personId, session.deviceId],
         );
         // Sent before, perhaps at this same moment: with no target, the insert waits for the other
         // copy and then adds nothing. The answer is the product as it is, to the same person only.
@@ -262,10 +236,17 @@ export class ProductsController {
         }
         for (const [position, variant] of variants.entries()) {
           await db.query(
-            `insert into variant (id, business_id, product_id, option_values, price, cost, position, created_by, device_id)
-             values ($1, current_business(), $2, $3, $4, $5, $6, $7, $8)`,
-            [variant.id, id, JSON.stringify(variant.optionValues), variant.price, variant.cost, position, session.personId, session.deviceId],
+            `insert into variant (id, business_id, product_id, option_values, price, cost, position, needs_price, created_by, device_id)
+             values ($1, current_business(), $2, $3, $4, $5, $6, $7, $8, $9)`,
+            [variant.id, id, JSON.stringify(variant.optionValues), suggests ? 0 : variant.price, variant.cost, position, suggests, session.personId, session.deviceId],
           );
+          if (suggests) {
+            await db.query(
+              `insert into price_suggestion (id, business_id, variant_id, old_price, new_price, suggested_by)
+               values ($1, current_business(), $2, null, $3, $4)`,
+              [crypto.randomUUID(), variant.id, variant.price, session.personId],
+            );
+          }
         }
         for (const [position, one] of units.entries()) {
           await db.query(
@@ -307,15 +288,20 @@ export class ProductsController {
     return this.database
       .inBusiness(business.id, async (db) => {
         const { rows } = await db.query<Record<string, unknown>>(
-          'select name, category_id, is_counted, low_at, tax_category from product where id = $1 for update',
+          'select name, category_id, is_counted, low_at, tax_category, created_by, status from product where id = $1 for update',
           [id],
         );
         const before = rows[0];
         if (!before) throw fail('not_found');
+        // A helper changes only a product they added that still waits for its price.
+        const helperOnly = can(business.roles, 'suggest_price') && !can(business.roles, 'change_price') && !can(business.roles, 'change_stock');
+        if (helperOnly && (before.created_by !== session.personId || before.status !== 'needs_price')) throw fail('not_allowed');
+        delete before.created_by;
+        delete before.status;
         if (change.category_id !== undefined) await this.needCategory(db, change.category_id);
         const extra: { before: Record<string, unknown>; after: Record<string, unknown> } = { before: {}, after: {} };
         if (variantList || unitList) {
-          await this.changeVariantsAndUnits(db, session, business.roles, id, variantList, unitList, seeCost, extra);
+          await this.changeVariantsAndUnits(db, session, business.roles, id, variantList, unitList, seeCost, extra, helperOnly);
         }
         // Column names come from the fixed list above, never from the request.
         const sets = [...fields.map(([column], i) => `${column} = $${i + 2}`), 'updated_at = now()'].join(', ');
@@ -325,6 +311,8 @@ export class ProductsController {
           before: { ...Object.fromEntries(fields.map(([column]) => [column, before[column]])), ...extra.before },
           after: { ...Object.fromEntries(fields), ...extra.after },
         });
+        // A waiting variant taken away may leave none that waits.
+        await settleReady(db, id);
         return loadProduct(db, id, business.roles);
       })
       .catch(uniqueRefusal);
@@ -339,11 +327,34 @@ export class ProductsController {
     unitList: ListedUnit[] | undefined,
     seeCost: boolean,
     extra: { before: Record<string, unknown>; after: Record<string, unknown> },
+    helperOnly = false,
   ): Promise<void> {
-    const { rows: variants } = await db.query<{ id: string; option_values: Record<string, string>; retired: boolean }>(
-      'select id, option_values, retired_at is not null as retired from variant where product_id = $1 order by position, created_at, id for update',
+    const { rows: variants } = await db.query<{ id: string; option_values: Record<string, string>; retired: boolean; needs_price: boolean }>(
+      `select id, option_values, retired_at is not null as retired, needs_price from variant where product_id = $1
+       order by position, created_at, id for update`,
       [productId],
     );
+    // A helper changes only options that still wait for a price. A priced one stays as it is: not
+    // retired, not renamed, and its units unchanged.
+    if (helperOnly && variantList) {
+      for (const priced of variants.filter((one) => !one.retired && !one.needs_price)) {
+        const listed = variantList.find((one) => one.id === priced.id);
+        if (!listed || !sameOptions(listed.optionValues, priced.option_values)) throw fail('not_allowed');
+      }
+    }
+    if (helperOnly && unitList) {
+      const { rows: units } = await db.query<{ id: string; variant_id: string; name: string; contains: number; price: number }>(
+        `select u.id, u.variant_id, u.name, u.contains, u.price from unit u join variant v on v.id = u.variant_id
+         where v.product_id = $1 and u.retired_at is null and v.retired_at is null`,
+        [productId],
+      );
+      const same = units.length === unitList.length && units.every((unit) => {
+        const listed = unitList.find((one) => one.id === unit.id);
+        return listed && listed.name === unit.name && listed.contains === unit.contains && listed.price === unit.price
+          && (listed.variantId === undefined || listed.variantId === unit.variant_id);
+      });
+      if (!same) throw fail('not_allowed');
+    }
     let live = variants.filter((one) => !one.retired).map((one) => ({ id: one.id, optionValues: one.option_values }));
 
     if (variantList) {
@@ -454,6 +465,9 @@ export class ProductsController {
       );
       const old = rows[0];
       if (!old) throw fail('not_found');
+      // This variant waits no more; the product is ready once none of its variants waits.
+      await db.query('update variant set needs_price = false where id = $1 and needs_price', [id]);
+      await settleReady(db, old.product_id);
       const product = await loadProduct(db, old.product_id, business.roles);
       return product.variants.find((variant) => variant.id === id)!;
     });

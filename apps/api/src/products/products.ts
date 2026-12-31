@@ -187,6 +187,61 @@ export async function touchProduct(db: pg.PoolClient, productId: string): Promis
   await db.query('update product set updated_at = now() where id = $1', [productId]);
 }
 
+// ---- Pages of changed products, for the device's copies ----
+
+const PAGE_SIZE = 500;
+/**
+ * A change is written at the time its transaction starts, and may become visible a little later.
+ * The cursor never moves past this many seconds ago, so a late one is still sent.
+ */
+const SETTLE_SECONDS = 10;
+const START_CURSOR = '0_00000000-0000-0000-0000-000000000000';
+/** Microseconds since 1970, then the last product id. */
+const CURSOR = /^(0|[1-9]\d{0,16})_([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
+/** The year 3000 in microseconds: any cursor past it was never given out. */
+const CURSOR_MAX = 32_503_680_000_000_000n;
+
+export interface Cursor {
+  text: string;
+  micros: string;
+  lastId: string;
+}
+
+/** The `since` of a page request, or a refusal. */
+export function readCursor(since: unknown): Cursor {
+  const start = since === undefined || since === '' ? START_CURSOR : since;
+  if (typeof start !== 'string') throw fail('invalid');
+  const match = CURSOR.exec(start);
+  if (!match || BigInt(match[1]!) > CURSOR_MAX) throw fail('invalid');
+  return { text: start, micros: match[1]!, lastId: match[2]! };
+}
+
+/**
+ * Ids of the products changed after the cursor, oldest change first, and the next cursor. Every
+ * change of a product, its prices and its stock touches updated_at, so the stock page uses it too.
+ */
+export async function changedProducts(
+  db: pg.PoolClient, cursor: Cursor, pageSize = PAGE_SIZE,
+): Promise<{ ids: string[]; cursor: string; more: boolean }> {
+  const { rows } = await db.query<{ id: string; at: string; settled: string }>(
+    `select id, (extract(epoch from updated_at) * 1000000)::bigint::text as at,
+       (extract(epoch from now() - make_interval(secs => $4)) * 1000000)::bigint::text as settled
+     from product
+     where (updated_at, id) > (timestamptz 'epoch' + $1::bigint * interval '1 microsecond', $2::uuid)
+     order by updated_at, id limit $3`,
+    [cursor.micros, cursor.lastId, pageSize + 1, SETTLE_SECONDS],
+  );
+  const more = rows.length > pageSize;
+  const page = rows.slice(0, pageSize);
+  const last = page.at(-1);
+  let next = cursor.text;
+  if (last && more) next = `${last.at}_${last.id}`;
+  else if (last) {
+    next = BigInt(last.at) < BigInt(last.settled) ? `${last.at}_${last.id}` : `${last.settled}_${START_CURSOR.slice(2)}`;
+  }
+  return { ids: page.map((row) => row.id), cursor: next, more };
+}
+
 // ---- Barcodes ----
 
 /**
@@ -268,4 +323,16 @@ export function uniqueRefusal(error: unknown): never {
   // A rule of the tables, such as one variant for a product without options.
   if (failure.code === '23514') throw fail('invalid');
   throw error;
+}
+
+/**
+ * A product that waited for its price is ready once none of its live variants still waits.
+ * Each variant waits on its own (variant.needs_price, migration 017).
+ */
+export async function settleReady(db: pg.PoolClient, productId: string): Promise<void> {
+  await db.query(
+    `update product set status = 'ready', updated_at = now() where id = $1 and status = 'needs_price'
+       and not exists (select from variant v where v.product_id = $1 and v.retired_at is null and v.needs_price)`,
+    [productId],
+  );
 }

@@ -2,9 +2,11 @@ import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import cookieParser from 'cookie-parser';
+import express from 'express';
 import type { NextFunction, Request, Response } from 'express';
 import { settings } from './settings.js';
 import { AppModule } from './app.module.js';
+import { IMPORT_BYTES_MAX } from './stock/imports.controller.js';
 
 // Only JSON bodies: no form bodies, so a plain HTML form on another site cannot post here.
 const app = await NestFactory.create<NestExpressApplication>(AppModule, { logger: ['error', 'warn'], bodyParser: false });
@@ -17,6 +19,13 @@ app.use((request: Request, response: Response, next: NextFunction) => {
     return;
   }
   next();
+});
+// An import of up to 10,000 rows is the one body allowed to be larger. A body read here is not
+// read again by the parser below.
+const importBody = express.json({ limit: IMPORT_BYTES_MAX });
+app.use((request: Request, response: Response, next: NextFunction) => {
+  if (request.method === 'POST' && request.path === '/api/imports') importBody(request, response, next);
+  else next();
 });
 app.useBodyParser('json', { limit: '100kb' });
 app.use(cookieParser());

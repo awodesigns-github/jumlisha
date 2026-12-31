@@ -123,6 +123,15 @@ test.afterAll(async () => {
   await admin.end();
 });
 
+/**
+ * Products from Home. Since phase 4 the rail shows Stock, not Products, to people who may see stock
+ * (commit dc514b8), so the Home card is the one way in for every role.
+ */
+async function openProducts(page: Page): Promise<void> {
+  await page.getByRole('main').getByText('Products', { exact: true }).click();
+  await expect(page).toHaveURL(/\/products$/);
+}
+
 test('a person in two businesses sees only the chosen one, also after a reload and without internet; the next person sees none', async ({ page, context }) => {
   // The browser's own made-up address, passed on by the app's proxy, so the limits per address
   // are not shared with anything else on this computer.
@@ -133,7 +142,7 @@ test('a person in two businesses sees only the chosen one, also after a reload a
   // Choose A, and see A's products.
   await expect(page.getByText('Which business?')).toBeVisible();
   await page.getByText(A.business).click();
-  await page.getByRole('link', { name: 'Products', exact: true }).click();
+  await openProducts(page);
   let shown = await listShows(page, A.products[0]!);
   for (const name of A.products) expect(shown).toContain(name);
   for (const name of [...B.products, B.category]) expect(shown).not.toContain(name);
@@ -142,7 +151,7 @@ test('a person in two businesses sees only the chosen one, also after a reload a
   await page.goto('/');
   await page.getByText('Change business').click();
   await page.getByText(B.business).click();
-  await page.getByRole('link', { name: 'Products', exact: true }).click();
+  await openProducts(page);
   shown = await listShows(page, B.products[0]!);
   for (const name of B.products) expect(shown).toContain(name);
   expect(shown).toContain(B.category);
@@ -179,7 +188,7 @@ test('a person in two businesses sees only the chosen one, also after a reload a
   await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
   const next = await registerOwner(`Test Duka C ${tag}`);
   await signIn(page, next.email, next.password);
-  await page.getByRole('link', { name: 'Products', exact: true }).click();
+  await openProducts(page);
   await expect(page.getByText('No products yet. Add the first thing you sell.')).toBeVisible();
   shown = await page.locator('main').innerText();
   for (const name of [...secretsOfA, ...B.products, B.category]) expect(shown).not.toContain(name);

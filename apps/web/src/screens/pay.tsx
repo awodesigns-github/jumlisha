@@ -528,7 +528,7 @@ function Done({ current, finished }: { current: CurrentBusiness; finished: Finis
 function SlipView({ slip, t }: { slip: SlipData; t: Text }) {
   const { language } = useText();
   const words = slipWordsOf(t, language);
-  const header = [slip.tillNumber !== null ? fill(t.slip.till, { n: slip.tillNumber }) : null, fill(t.slip.sale, { n: slip.saleNumber })].filter(Boolean).join(' · ');
+  const header = [slip.tillNumber !== null ? fill(t.slip.till, { n: slip.tillNumber }) : null, fill(t.slip.sale, { n: slip.saleNumberText })].filter(Boolean).join(' · ');
   return (
     <figure aria-label={t.done.slipTitle} className="flex w-full max-w-[320px] flex-col bg-card text-foreground">
       <PatternBand size="slim" />

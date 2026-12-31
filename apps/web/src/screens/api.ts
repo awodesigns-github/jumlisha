@@ -14,6 +14,17 @@ import type {
   CodeCheck,
   CodeSent,
   ConfirmMember,
+  Delivery,
+  ImportBatch,
+  ImportNew,
+  ImportResult,
+  ImportRow,
+  PriceDecision,
+  PriceSuggestion,
+  StockCorrection,
+  StockMovement,
+  StockPage,
+  SwitchList,
   ErrorCode,
   InvitationNew,
   InvitationRegisterFinish,
@@ -58,6 +69,8 @@ export class ApiFailure extends Error {
     /** For barcode_in_use: the product that has the code. */
     readonly productId?: string,
     readonly productName?: string,
+    /** The server's reason for a refusal, such as real_sale or switch_not_ready. */
+    readonly reason?: string,
   ) {
     super(code);
   }
@@ -85,7 +98,7 @@ async function call<T>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, 
   }
   const code: ShownError =
     error.code && ERROR_CODES.includes(error.code) ? error.code : response.status === 401 ? 'not_signed_in' : response.status === 403 ? 'not_allowed' : 'unknown';
-  throw new ApiFailure(code, response.status, error.retryAt, error.productId, error.productName);
+  throw new ApiFailure(code, response.status, error.retryAt, error.productId, error.productName, typeof error.reason === 'string' ? error.reason : undefined);
 }
 
 const token = (value: string) => encodeURIComponent(value);
@@ -135,6 +148,25 @@ export const api = {
   addBarcode: (productId: string, body: BarcodeNew) => call<Product>('POST', `/products/${token(productId)}/barcodes`, body),
   removeBarcode: (productId: string, code: string) => call<void>('DELETE', `/products/${token(productId)}/barcodes/${token(code)}`),
   barcode: (code: string) => call<BarcodeFound>('GET', `/barcodes/${token(code)}`),
+  // E4. Counts go through the device (offline/count-store.ts), never from here.
+  /** The stock of one shelf: how a helper reads stock during a shelf check. */
+  shelfStock: (categoryId: string) => call<StockPage>('GET', `/stock?categoryId=${token(categoryId)}`),
+  movements: (variantId: string) => call<StockMovement[]>('GET', `/stock/${token(variantId)}/movements`),
+  receive: (body: Delivery) => call<void>('POST', '/deliveries', body),
+  correct: (body: StockCorrection) => call<void>('POST', '/stock/corrections', body),
+  // A2
+  importList: (body: ImportNew) => call<ImportResult>('POST', '/imports', body),
+  imports: () => call<ImportBatch[]>('GET', '/imports'),
+  fixImportRow: (id: string, row: number, body: ImportRow) => call<ImportResult>('POST', `/imports/${token(id)}/rows/${row}`, body),
+  importWaiting: (id: string) => call<ImportResult['waiting']>('GET', `/imports/${token(id)}/waiting`),
+  undoImport: (id: string) => call<void>('POST', `/imports/${token(id)}/undo`),
+  /** The address of the product list as CSV, for a plain download link. Owner only. */
+  exportAddress: '/api/products/export.csv',
+  // A3. Shelf checks go through the device (offline/shelf-store.ts).
+  priceSuggestions: () => call<PriceSuggestion[]>('GET', '/price-suggestions'),
+  decidePrice: (id: string, body: PriceDecision) => call<void>('POST', `/price-suggestions/${token(id)}`, body),
+  switchList: () => call<SwitchList>('GET', '/switch'),
+  startSelling: () => call<void>('POST', '/switch/start'),
 };
 
 /** The device id, made once and kept in this browser. */

@@ -4,11 +4,12 @@ import { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { Button } from '../ui/button';
 import { TextField } from '../ui/field';
-import { AppScreen, CardList, CardRow, SectionTitle, initialsOf } from '../ui/screen';
+import { AppScreen, CardList, CardRow, SectionTitle } from '../ui/screen';
 import { useText } from '../ui/text';
 import { say } from '../ui/toast';
 import { api, asFailure, type ApiFailure } from './api';
 import { SignedIn } from './home';
+import { shellOf } from './product-parts';
 import { NotAllowed } from './not-allowed';
 import { ErrorNotice, SHOWN_ROLES, rightsOf, useAction } from './parts';
 import { useMembers } from './people';
@@ -41,12 +42,11 @@ function Roles({ me, current }: { me: Me; current: CurrentBusiness }) {
   useEffect(load, []);
 
   const holders = (role: Role) => (members ?? []).filter((member) => member.status !== 'invited' && member.roles.includes(role));
-  const initials = initialsOf(me.person.fullName);
 
   if (chosen) {
     const setting = settings?.find((one) => one.role === chosen);
     return (
-      <AppScreen title={t.roleNames[chosen]} back="/roles" initials={initials} canSeePeople>
+      <AppScreen title={t.roleNames[chosen]} back="/roles" {...shellOf(me, current)}>
         <CardList label={t.roleNames[chosen]}>
           {ALL_RIGHTS.map((right) => {
             const may = rightsOf([chosen]).includes(right);
@@ -80,7 +80,7 @@ function Roles({ me, current }: { me: Me; current: CurrentBusiness }) {
   }
 
   return (
-    <AppScreen title={t.roles.title} back="/people" initials={initials} canSeePeople>
+    <AppScreen title={t.roles.title} back="/people" {...shellOf(me, current)}>
       <p className="type-body text-muted-foreground">{t.roles.intro}</p>
       {failure && (
         <>

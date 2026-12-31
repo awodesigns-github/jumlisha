@@ -198,7 +198,7 @@ function detailOf(t: ReturnType<typeof useText>['t'], product: Product, category
 }
 
 /** Scan from the search field, as on 7.10, in a drawer so the list stays behind it. */
-function ScanSheet({ open, onClose, onCode, onProblem }: { open: boolean; onClose: () => void; onCode: (code: string) => void; onProblem: (kind: ScanProblemKind) => void }) {
+export function ScanSheet({ open, onClose, onCode, onProblem }: { open: boolean; onClose: () => void; onCode: (code: string) => void; onProblem: (kind: ScanProblemKind) => void }) {
   const { t } = useText();
   useEffect(() => {
     if (!open) closeCamera();

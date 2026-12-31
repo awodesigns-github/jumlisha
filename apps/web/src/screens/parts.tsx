@@ -14,8 +14,15 @@ import { asFailure, type ApiFailure } from './api';
 export function ErrorNotice({ failure }: { failure: ApiFailure | null }) {
   const { t } = useText();
   if (!failure) return null;
-  const { title, detail } = errorText(t, failure.code, failure.retryAt);
+  const { title, detail } = failureText(t, failure);
   return <Notice tone="problem" title={title} detail={detail} />;
+}
+
+/** The server's reason when it gave one we can explain (phase 4: real_sale, in_use, decided …), else the code's text. */
+export function failureText(t: Text, failure: ApiFailure): { title: string; detail: string } {
+  const reason = failure.reason as keyof Text['refusals'] | undefined;
+  if (reason && reason in t.refusals) return t.refusals[reason];
+  return errorText(t, failure.code, failure.retryAt);
 }
 
 /** Runs an action, keeps the failure, and says when it is busy. */

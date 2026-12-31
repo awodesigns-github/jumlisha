@@ -28,6 +28,8 @@ export interface SlipData {
   /** Shown only when the shop has more than one till; null otherwise. */
   tillNumber: number | null;
   saleNumber: number;
+  /** The number to show: "P3" for a practice sale (phase 4, decision 6), "12" for a real one. */
+  saleNumberText: string;
   /** ISO time from the device. */
   time: string;
   isPractice: boolean;
@@ -81,6 +83,7 @@ export function slipOf(sale: Sale, businessName: string, till: { number: number 
     businessName,
     tillNumber: tillCount > 1 ? till.number : null,
     saleNumber: sale.number,
+    saleNumberText: sale.isPractice ? `P${sale.number}` : String(sale.number),
     time: sale.deviceTime,
     isPractice: sale.isPractice,
     lines,
@@ -92,7 +95,7 @@ export function slipOf(sale: Sale, businessName: string, till: { number: number 
   };
 }
 
-const fill = (text: string, n: number) => text.replace('{n}', String(n));
+const fill = (text: string, n: number | string) => text.replace('{n}', String(n));
 
 /** 1500 grams as "1.5", without passing through a fraction. */
 function thousandths(value: number): string {
@@ -124,7 +127,7 @@ function rowsOf(data: SlipData, words: SlipWords): Row[] {
   const rows: Row[] = [];
   if (data.isPractice) rows.push({ kind: 'centre', text: words.practice, size: 26, bold: true }, { kind: 'gap', height: 8 });
   rows.push({ kind: 'centre', text: data.businessName, size: 30, bold: true });
-  const header = [data.tillNumber !== null ? fill(words.till, data.tillNumber) : null, fill(words.sale, data.saleNumber)].filter(Boolean).join(' · ');
+  const header = [data.tillNumber !== null ? fill(words.till, data.tillNumber) : null, fill(words.sale, data.saleNumberText)].filter(Boolean).join(' · ');
   rows.push({ kind: 'centre', text: header, size: 22 }, { kind: 'centre', text: timeText(data, words), size: 22 }, { kind: 'rule' });
   for (const line of data.lines) {
     rows.push({ kind: 'left', text: line.name, size: 24 });
@@ -287,7 +290,7 @@ export async function shareSlip(data: SlipData, words: SlipWords, format: 'png' 
   const file = new File([blob], name, { type: blob.type });
   if (navigator.canShare?.({ files: [file] })) {
     try {
-      await navigator.share({ files: [file], title: fill(words.sale, data.saleNumber) });
+      await navigator.share({ files: [file], title: fill(words.sale, data.saleNumberText) });
       return 'shared';
     } catch (error) {
       if ((error as Error).name === 'AbortError') return 'cancelled';

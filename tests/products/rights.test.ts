@@ -25,7 +25,7 @@ async function fixture() {
 }
 type Fixture = Awaited<ReturnType<typeof fixture>>;
 
-type Right = 'read' | 'add_products' | 'change_categories' | 'change_price';
+type Right = 'read' | 'add_products' | 'change_product' | 'change_categories' | 'change_price';
 
 const ACTIONS: [string, Right, (c: Client, f: Fixture) => ReturnType<Client['call']>][] = [
   ['GET /categories', 'read', (c) => c.get('/categories')],
@@ -34,7 +34,8 @@ const ACTIONS: [string, Right, (c: Client, f: Fixture) => ReturnType<Client['cal
   ['GET /barcodes/:code', 'read', (c, f) => c.get(`/barcodes/${f.code}`)],
   ['POST /categories', 'add_products', (c) => c.post('/categories', { id: randomUUID(), name: `Test R ${randomUUID().slice(0, 6)}` })],
   ['POST /products', 'add_products', (c) => c.post('/products', { id: randomUUID(), name: 'Test Haki', price: 100 })],
-  ['PUT /products/:id', 'add_products', (c, f) => c.put(`/products/${f.product.id}`, { name: 'Test Jina Haki' })],
+  // The fixture is the owner's product, which a helper may not change (phase 4 review). Their own: see below.
+  ['PUT /products/:id', 'change_product', (c, f) => c.put(`/products/${f.product.id}`, { name: 'Test Jina Haki' })],
   ['POST /products/:id/barcodes', 'add_products', (c, f) => c.post(`/products/${f.product.id}/barcodes`, { code: ean13(), variantId: f.product.variants[0]!.id })],
   // Removing a code and giving it to a new product would change what it sells for.
   ['DELETE /products/:id/barcodes/:code', 'change_price', (c, f) => c.call('DELETE', `/products/${f.product.id}/barcodes/${f.code}`)],
@@ -47,6 +48,7 @@ const ACTIONS: [string, Right, (c: Client, f: Fixture) => ReturnType<Client['cal
 const ALLOWED: Record<Right, string[]> = {
   read: ['cashier', 'stockKeeper', 'helper', 'manager', 'owner'],
   add_products: ['stockKeeper', 'helper', 'manager', 'owner'],
+  change_product: ['stockKeeper', 'manager', 'owner'],
   change_categories: ['stockKeeper', 'manager', 'owner'],
   change_price: ['manager', 'owner'],
 };
@@ -72,6 +74,21 @@ describe.each(WHO)('the %s', (who) => {
       expect({ status: answer.status, body: answer.body }).toEqual({ status: 403, body: { code: 'not_allowed' } });
       expect(await state(f)).toEqual(before);
     }
+  });
+});
+
+describe('a helper changes only their own product that still waits for its price', () => {
+  test('their own waiting product, yes; once priced, or the owner\'s, no', async () => {
+    const own = await team.helper.client.post<Product>('/products', { id: randomUUID(), name: 'Test Ya Msaidizi', price: 700 });
+    expect(own.status).toBe(200);
+    expect(own.body.status).toBe('needs_price');
+    const renamed = await team.helper.client.put<Product>(`/products/${own.body.id}`, { name: 'Test Ya Msaidizi 2' });
+    expect(renamed.status, JSON.stringify(renamed.body)).toBe(200);
+    expect(renamed.body.name).toBe('Test Ya Msaidizi 2');
+    expect((await team.owner.client.post(`/variants/${own.body.variants[0]!.id}/price`, { price: 700 })).status).toBe(200);
+    expect({ ...(await team.helper.client.put(`/products/${own.body.id}`, { name: 'Test Baadaye' })) , cookie: undefined }).toMatchObject({ status: 403, body: { code: 'not_allowed' } });
+    const { rows } = await admin.query('select name from product where id = $1', [own.body.id]);
+    expect(rows).toEqual([{ name: 'Test Ya Msaidizi 2' }]);
   });
 });
 

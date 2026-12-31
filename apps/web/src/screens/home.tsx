@@ -1,5 +1,5 @@
 import { can, type CurrentBusiness, type Me } from '@jumlisha/shared';
-import { Clock, Inbox, Lock, Store, User } from 'lucide-react';
+import { Clock, Inbox, Lock, Package, ScanBarcode, Store, User } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Navigate, useLocation, useNavigate } from 'react-router';
 import { Button } from '../ui/button';
@@ -31,13 +31,45 @@ function useAskAgain(active: boolean) {
  * no business yet shows waiting, no role or choose a business.
  */
 export function SignedIn({ children }: { children: (me: Me, current: CurrentBusiness) => ReactNode }) {
-  const { me, locked } = useSession();
+  const { me, locked, ended } = useSession();
   const { pathname, search } = useLocation();
+  useEffect(() => {
+    // Remembers that this person helps here, so the screen can say their time ended when the role goes.
+    if (!me?.current) return;
+    if (helperOnly(me.current.roles)) localStorage.setItem(HELPER, me.person.id);
+    else if (localStorage.getItem(HELPER) === me.person.id) localStorage.removeItem(HELPER);
+  }, [me]);
   if (me === undefined) return <div className="min-h-dvh bg-background" />;
+  if (me === null && ended) return <HelperEnded />;
   if (me === null) return <Navigate to={`/sign-in?next=${encodeURIComponent(pathname + search)}`} replace />;
   if (locked) return <Navigate to="/locked" replace />;
   if (!me.current) return <NoBusiness me={me} />;
   return <>{children(me, me.current)}</>;
+}
+
+/** An onboarding helper's end date passed (11.13): their session ended here, also without internet. */
+function HelperEnded() {
+  const { t } = useText();
+  const { clearEnded } = useSession();
+  const navigate = useNavigate();
+  return (
+    <AuthScreen
+      title={t.locked.endedTitle}
+      intro={t.locked.endedIntro}
+      actions={
+        <Button
+          variant="quiet"
+          wide
+          onClick={() => {
+            clearEnded();
+            void navigate('/sign-in', { replace: true });
+          }}
+        >
+          {t.common.signIn}
+        </Button>
+      }
+    />
+  );
 }
 
 function NoBusiness({ me }: { me: Me }) {
@@ -122,15 +154,26 @@ function Waiting({ me }: { me: Me }) {
   );
 }
 
-/** Screen 1.8. A person without a role can sign in but can do nothing. */
+const HELPER = 'jumlisha.helperOf';
+
+/** An onboarding helper and nothing else: the shelf check is their main screen. */
+export function helperOnly(roles: readonly string[]): boolean {
+  return roles.length > 0 && roles.every((role) => role === 'onboarding_helper');
+}
+
+/**
+ * Screen 1.8. A person without a role can sign in but can do nothing. A helper whose end date passed
+ * lands here too: the server stops counting them in the business, and this says so plainly.
+ */
 function NoRole({ me }: { me: Me }) {
   const { t } = useText();
   const { signOut } = useSession();
   useAskAgain(true);
+  const ended = localStorage.getItem(HELPER) === me.person.id;
   return (
     <AuthScreen
-      title={t.home.noRoleTitle}
-      intro={t.home.noRoleIntro}
+      title={ended ? t.shelf.endedTitle : t.home.noRoleTitle}
+      intro={ended ? t.shelf.endedIntro : t.home.noRoleIntro}
       actions={
         <Button variant="secondary" wide onClick={() => void signOut()}>
           {t.common.signOut}
@@ -164,12 +207,16 @@ function Home({ me, current }: { me: Me; current: CurrentBusiness }) {
   const mayArrange = mayArrangeCategories(current.roles);
   const maySell = can(current.roles, 'sell');
   const isOwner = can(current.roles, 'run_business');
+  const maySeeStock = can(current.roles, 'see_stock');
+  const mayCheck = can(current.roles, 'check_shelves');
+  const mayImport = can(current.roles, 'import_list');
   const sale = useSaleStore(me);
   const [device, setDevice] = useState(false);
   const first = me.person.fullName.split(' ')[0] ?? '';
 
   if (current.roles.length === 0) return <NoRole me={me} />;
   if (choosing) return <ChooseBusiness me={me} onChosen={() => setChoosing(false)} />;
+  if (helperOnly(current.roles) && me.businesses.length <= 1) return <Navigate to="/shelf-check" replace />;
 
   return (
     <AppScreen title={current.name} {...shellOf(me, current)}>
@@ -188,6 +235,10 @@ function Home({ me, current }: { me: Me; current: CurrentBusiness }) {
             onClick={() => setDevice(true)}
           />
         )}
+        {maySeeStock && <CardRow icon={<Package size={24} aria-hidden />} title={t.stock.title} detail={t.home.stockDetail} onClick={() => void navigate('/stock')} />}
+        {mayCheck && <CardRow icon={<ScanBarcode size={24} aria-hidden />} title={t.shelf.title} detail={t.home.shelfDetail} onClick={() => void navigate('/shelf-check')} />}
+        {mayImport && <CardRow title={t.importList.title} detail={t.home.importDetail} onClick={() => void navigate('/import')} />}
+        {isOwner && !current.isLive && <CardRow title={t.switchList.title} detail={t.home.switchDetail} onClick={() => void navigate('/switch')} />}
         <CardRow title={t.products.title} detail={mayAdd ? t.home.productsDetail : t.home.productsLook} onClick={() => void navigate('/products')} />
         {mayArrange && <CardRow title={t.categories.title} detail={t.categories.intro} onClick={() => void navigate('/categories')} />}
         {mayInvite && <CardRow title={t.people.title} detail={t.people.add} onClick={() => void navigate('/people')} />}
