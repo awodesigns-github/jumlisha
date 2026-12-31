@@ -1,10 +1,10 @@
-import { Body, Controller, HttpCode, Inject, Param, Post } from '@nestjs/common';
-import { type ApprovalAction, DENOMINATIONS, type ShiftCounted, can } from '@jumlisha/shared';
+import { Body, Controller, Get, HttpCode, Inject, Param, Post } from '@nestjs/common';
+import { type ApprovalAction, DENOMINATIONS, type ShiftCounted, type ShiftState, can } from '@jumlisha/shared';
 import type pg from 'pg';
 import { Database } from '../database.js';
 import { fail } from '../common/errors.js';
 import * as check from '../common/validate.js';
-import { Address, type Auth, Session } from '../auth/session.js';
+import { Address, type Auth, Session, inBusiness } from '../auth/session.js';
 import { audit } from '../people/me.js';
 import { list, nullable, optional, whole } from '../products/products.js';
 import { checkApprovals, keepOfflineApprovals } from '../selling/approvals.js';
@@ -57,6 +57,37 @@ function mayHandle(who: Seller, shift: ShiftRow, personId: string): boolean {
 @Controller()
 export class ShiftsController {
   constructor(@Inject(Database) private readonly database: Database) {}
+
+  /**
+   * D4: a shift's state, for the person who opened it, managers and the owner. The count, with the
+   * expected amount, only once it is saved.
+   */
+  @Get('shifts/:id')
+  async shiftState(@Param('id') param: string, @Session() session: Auth): Promise<ShiftState> {
+    const business = inBusiness(session);
+    const shiftId = check.uuid(param);
+    return this.database.inBusiness(business.id, async (db) => {
+      const { rows } = await db.query<{ till_number: number; opened_by: string; by_name: string | null; opened_at: Date; closed: boolean }>(
+        `select t.number as till_number, s.opened_by, p.full_name as by_name, coalesce(s.device_time, s.created_at) as opened_at,
+           exists (select from shift_close z where z.shift_id = s.id) as closed
+         from shift s join till t on t.id = s.till_id left join person p on p.id = s.opened_by where s.id = $1`,
+        [shiftId],
+      );
+      const shift = rows[0];
+      if (!shift) throw fail('not_found');
+      if (shift.opened_by !== session.personId && !can(business.roles, 'approve_closing_the_day')) throw fail('not_allowed');
+      const count = await this.counted(db, shiftId);
+      return {
+        id: shiftId,
+        tillNumber: shift.till_number,
+        openedBy: shift.by_name ?? '',
+        openedAt: shift.opened_at.toISOString(),
+        state: shift.closed ? 'closed' : count ? 'counted' : 'open',
+        // Never an expected amount before the count is saved.
+        count: count ? await this.answer(db, shiftId, count.expected, count.counted) : null,
+      };
+    });
+  }
 
   /** D4: cash in or out of the till, recorded when it happens. The same one again answers the same. */
   @Post('cash-movements')

@@ -59,12 +59,19 @@ export async function expectedCash(db: pg.PoolClient, shiftId: string): Promise<
   return expected;
 }
 
-/** The other payments taken in the shift, by method, for the summary. */
+/**
+ * The other payments taken in the shift by method, less what returns made in this shift gave back
+ * by that method, for the summary. Cash is the expected amount.
+ */
 export async function otherPayments(db: pg.PoolClient, shiftId: string): Promise<{ method: PaymentMethod; amount: number }[]> {
   const { rows } = await db.query<{ method: PaymentMethod; amount: string }>(
-    `select p.method, sum(p.amount)::text as amount from payment p join sale x on x.id = p.sale_id
-     where x.shift_id = $1 and not x.is_practice and p.method <> 'cash'
-     group by p.method order by p.method`,
+    `select method, sum(amount)::text as amount from (
+       select p.method, p.amount from payment p join sale x on x.id = p.sale_id
+       where x.shift_id = $1 and not x.is_practice and p.method <> 'cash'
+       union all
+       select f.method, -f.amount from return_refund f join sale_return r on r.id = f.return_id
+       where r.shift_id = $1 and f.method <> 'cash'
+     ) m group by method having sum(amount) <> 0 order by method`,
     [shiftId],
   );
   return rows.map((row) => ({ method: row.method, amount: Number(row.amount) }));

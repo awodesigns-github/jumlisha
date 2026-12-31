@@ -14,6 +14,15 @@ import { salesForReturn } from './returns.controller.js';
 import { saleWindow, shopDay } from './time.js';
 
 const PAGE = 50;
+/** The row behind each kind of attention item, as attention() lists it. */
+const ATTENTION_ROW: Record<AttentionItem['kind'], string> = {
+  offline_approval: `select from approval where id = $1 and method = 'offline'`,
+  own_refund: `select from sale_return where id = $1 and 'own_refund' = any(flags)`,
+  role_removed_sale: `select from sale where id = $1 and 'seller_lost_role' = any(flags)`,
+  closing_difference: 'select from shift_close where id = $1 and counted <> expected',
+  count_difference: 'select from shift_count where id = $1',
+  reference_used_before: `select from approval where id = $1 and action = 'reference_used_before'`,
+};
 const ATTENTION_KINDS: readonly AttentionItem['kind'][] = [
   'offline_approval', 'own_refund', 'role_removed_sale', 'closing_difference', 'count_difference', 'reference_used_before',
 ];
@@ -62,11 +71,16 @@ export class ReportsController {
         window,
       );
       const { rows: methods } = await db.query<{ method: PaymentMethod; amount: string }>(
+        // Money taken by each method (cash less change), less what the day's returns gave back by it.
         `with day_sale as (select id, change from sale where not is_practice and status = 'completed' and device_time >= $1 and device_time < $2)
-         select method, amount::text from (
-           select p.method, sum(p.amount) - case when p.method = 'cash' then (select coalesce(sum(change), 0) from day_sale) else 0 end as amount
-           from payment p join day_sale s on s.id = p.sale_id group by p.method
-         ) m where amount <> 0 order by method`,
+         select method, sum(amount)::text as amount from (
+           select p.method, p.amount from payment p join day_sale s on s.id = p.sale_id
+           union all
+           select 'cash', -change from day_sale where change > 0
+           union all
+           select f.method, -f.amount from return_refund f join sale_return r on r.id = f.return_id
+           where r.device_time >= $1 and r.device_time < $2
+         ) m group by method having sum(amount) <> 0 order by method`,
         window,
       );
       const { rows: [returns] } = await db.query<{ count: number; total: string }>(
@@ -145,9 +159,11 @@ export class ReportsController {
   private async tills(db: pg.PoolClient, to: Date): Promise<Today['tills']> {
     const { rows } = await db.query<{
       id: string; number: number; name: string | null; shift_id: string | null;
-      count_diff: number | null; close_diff: number | null; closed: boolean; counted: boolean;
+      count_diff: number | null; close_diff: number | null; closed: boolean; counted: boolean; device_removed: boolean;
     }>(
       `select t.id, t.number, t.name, s.id as shift_id,
+         exists (select from device d where d.till_id = t.id and d.removed_at is not null)
+           and not exists (select from device d where d.till_id = t.id and d.removed_at is null) as device_removed,
          c.counted - c.expected as count_diff, z.counted - z.expected as close_diff,
          z.id is not null as closed, c.id is not null as counted
        from till t
@@ -165,6 +181,9 @@ export class ReportsController {
       state: !row.shift_id ? 'idle' : row.closed ? 'closed' : row.counted ? 'counted' : 'open',
       // The expected amount is never in an answer before the count is saved.
       difference: row.closed ? row.close_diff : row.counted ? row.count_diff : null,
+      // The shift still to finish: open or counted.
+      shiftId: row.shift_id && !row.closed ? row.shift_id : null,
+      deviceRemoved: row.device_removed,
     }));
   }
 
@@ -249,8 +268,13 @@ export class ReportsController {
     const business = needManager(session);
     const match = /^([a-z_]+):([0-9a-f-]{36})$/.exec(typeof param === 'string' ? param.toLowerCase() : '');
     if (!match || !ATTENTION_KINDS.includes(match[1] as AttentionItem['kind'])) throw fail('invalid');
-    const itemId = `${match[1]}:${check.uuid(match[2])}`;
+    const kind = match[1] as AttentionItem['kind'];
+    const rowId = check.uuid(match[2]);
+    const itemId = `${kind}:${rowId}`;
     await this.database.inBusiness(business.id, async (db) => {
+      // Only an item this business really has.
+      const { rowCount } = await db.query(ATTENTION_ROW[kind], [rowId]);
+      if (!rowCount) throw fail('not_found');
       const added = await db.query(
         `insert into attention_seen (id, business_id, item_id, seen_by, device_id) values ($1, current_business(), $2, $3, $4)
          on conflict (business_id, item_id) do nothing`,

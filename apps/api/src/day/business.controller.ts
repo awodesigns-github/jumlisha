@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Header, HttpCode, Inject, Param, Put, StreamableFile } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Header, HttpCode, Inject, Param, Put, Query, StreamableFile } from '@nestjs/common';
 import { type ApiError, type BusinessDetails, type DeviceRow, EXPORT_FILES, type ExportFile } from '@jumlisha/shared';
 import type pg from 'pg';
 import { Database } from '../database.js';
@@ -8,6 +8,7 @@ import { Address, type Auth, Session, inBusiness, needRight } from '../auth/sess
 import { audit } from '../people/me.js';
 import { nullable } from '../products/products.js';
 import { csvText } from '../stock/imports.controller.js';
+import { shopDay } from './time.js';
 import { storedZip } from './zip.js';
 
 /** Absent, null or empty is nothing; otherwise one line of at most `max`. */
@@ -38,7 +39,8 @@ const details = (row: BusinessRow): BusinessDetails => ({
  * password hashes, session tokens, codes or keys can ever be in it. Numbers stay numbers; every
  * text is quoted and made safe, as in the products download.
  */
-const EXPORT: { name: string; sql: string }[] = [
+/** `dated` files take a period, $1 to $2, or everything when both are null. */
+const EXPORT: { name: string; sql: string; dated?: boolean }[] = [
   { name: 'categories.csv', sql: 'select id, name, position, is_default, created_at from category order by position, name, id' },
   {
     name: 'products.csv',
@@ -62,18 +64,31 @@ const EXPORT: { name: string; sql: string }[] = [
     name: 'sales.csv',
     sql: `select s.id, t.number as till, s.number, s.device_time, s.created_at, p.full_name as by_name, s.is_practice, s.status, s.subtotal,
             s.sale_discount, s.total, s.change, s.credit_return_id, s.credit_amount, s.flags, s.shift_id
-          from sale s join till t on t.id = s.till_id left join person p on p.id = s.person_id order by s.device_time, s.id`,
+          from sale s join till t on t.id = s.till_id left join person p on p.id = s.person_id
+          where ($1::timestamptz is null or (s.device_time >= $1 and s.device_time < $2)) order by s.device_time, s.id`,
+    dated: true,
   },
   {
     name: 'sale_lines.csv',
     sql: `select id, sale_id, position, variant_id, unit_id, name_at_sale, quantity, base_quantity, unit_price, priced_per, discount, total,
-            tax_category, tax_amount, cost_at_sale from sale_line order by sale_id, position`,
+            tax_category, tax_amount, cost_at_sale from sale_line l
+          where $1::timestamptz is null or exists (select from sale s where s.id = l.sale_id and s.device_time >= $1 and s.device_time < $2)
+          order by sale_id, position`,
+    dated: true,
   },
-  { name: 'payments.csv', sql: 'select id, sale_id, method, amount, reference, created_at from payment order by created_at, id' },
+  {
+    name: 'payments.csv',
+    sql: `select id, sale_id, method, provider, amount, reference, created_at from payment p
+          where $1::timestamptz is null or exists (select from sale s where s.id = p.sale_id and s.device_time >= $1 and s.device_time < $2)
+          order by created_at, id`,
+    dated: true,
+  },
   {
     name: 'returns.csv',
     sql: `select r.id, r.original_sale_id, r.shift_id, r.device_time, p.full_name as by_name, r.reason, r.value, r.swap_credit, r.swap_sale_id, r.flags
-          from sale_return r left join person p on p.id = r.person_id order by r.device_time, r.id`,
+          from sale_return r left join person p on p.id = r.person_id
+          where ($1::timestamptz is null or (r.device_time >= $1 and r.device_time < $2)) order by r.device_time, r.id`,
+    dated: true,
   },
   { name: 'return_lines.csv', sql: 'select id, return_id, sale_line_id, quantity, base_quantity, goes_to, value from return_line order by return_id, id' },
   { name: 'refunds.csv', sql: 'select id, return_id, method, amount, reference from return_refund order by created_at, id' },
@@ -85,12 +100,16 @@ const EXPORT: { name: string; sql: string }[] = [
           from shift s join till t on t.id = s.till_id left join person p on p.id = s.opened_by
             left join shift_count c on c.shift_id = s.id left join shift_close z on z.shift_id = s.id
             left join person q on q.id = z.closed_by
+          where ($1::timestamptz is null or (coalesce(s.device_time, s.created_at) >= $1 and coalesce(s.device_time, s.created_at) < $2))
           order by s.created_at, s.id`,
+    dated: true,
   },
   {
     name: 'cash_movements.csv',
     sql: `select m.id, m.shift_id, m.direction, m.amount, m.reason, p.full_name as by_name, m.device_time
-          from cash_movement m left join person p on p.id = m.person_id order by m.device_time, m.id`,
+          from cash_movement m left join person p on p.id = m.person_id
+          where ($1::timestamptz is null or (m.device_time >= $1 and m.device_time < $2)) order by m.device_time, m.id`,
+    dated: true,
   },
   {
     name: 'people.csv',
@@ -98,6 +117,20 @@ const EXPORT: { name: string; sql: string }[] = [
           from membership m join person p on p.id = m.person_id order by m.created_at, p.id`,
   },
 ];
+
+/**
+ * Figma 9.8: `from` and `to` are shop dates (YYYY-MM-DD, Dar es Salaam), both days included, at most
+ * 366 days. Neither is everything; one alone, or a bad date, is refused.
+ */
+function exportPeriod(from: unknown, to: unknown): { from: Date; to: Date } | null {
+  const none = (value: unknown) => value === undefined || value === '';
+  if (none(from) && none(to)) return null;
+  if (none(from) || none(to)) throw fail('invalid');
+  const start = shopDay(from).from;
+  const end = shopDay(to).to;
+  if (end.getTime() <= start.getTime() || end.getTime() - start.getTime() > 366 * 24 * 3600 * 1000) throw fail('invalid');
+  return { from: start, to: end };
+}
 
 function cell(value: unknown): string {
   if (value === null || value === undefined) return '';
@@ -108,8 +141,8 @@ function cell(value: unknown): string {
   return csvText(String(value));
 }
 
-async function csvFile(db: pg.PoolClient, sql: string): Promise<{ data: Buffer; rows: number }> {
-  const result = await db.query(sql);
+async function csvFile(db: pg.PoolClient, entry: { sql: string; dated?: boolean }, period: { from: Date; to: Date } | null = null): Promise<{ data: Buffer; rows: number }> {
+  const result = await db.query(entry.sql, entry.dated ? [period?.from ?? null, period?.to ?? null] : []);
   const lines = [result.fields.map((field) => csvText(field.name)).join(',')];
   for (const row of result.rows as Record<string, unknown>[]) lines.push(result.fields.map((field) => cell(row[field.name])).join(','));
   return { data: Buffer.from(`${lines.join('\r\n')}\r\n`, 'utf8'), rows: result.rows.length };
@@ -221,15 +254,22 @@ export class BusinessController {
    */
   @Get('export/:file')
   @Header('cache-control', 'no-store')
-  async downloadOne(@Param('file') param: string, @Session() session: Auth, @Address() address: string | null): Promise<StreamableFile> {
+  async downloadOne(
+    @Param('file') param: string, @Query('from') from: unknown, @Query('to') to: unknown, @Session() session: Auth, @Address() address: string | null,
+  ): Promise<StreamableFile> {
     const business = needRight(session, 'run_business');
+    const period = exportPeriod(from, to);
     const match = /^([a-z-]+)\.csv$/.exec(param);
     const file = match?.[1] as ExportFile | undefined;
     if (!file || !EXPORT_FILES.includes(file)) throw fail('not_found');
     const entry = EXPORT.find((one) => one.name === `${file.replaceAll('-', '_')}.csv`)!;
     const data = await this.database.inBusiness(business.id, async (db) => {
-      const csv = await csvFile(db, entry.sql);
-      await audit(db, { action: 'data_downloaded', personId: session.personId, deviceId: session.deviceId, address, after: { what: file, rows: csv.rows } });
+      // Products, stock and people are always whole.
+      const csv = await csvFile(db, entry, entry.dated ? period : null);
+      await audit(db, {
+        action: 'data_downloaded', personId: session.personId, deviceId: session.deviceId, address,
+        after: { what: file, rows: csv.rows, from: period && entry.dated ? from : null, to: period && entry.dated ? to : null },
+      });
       return csv.data;
     });
     return new StreamableFile(data, { type: 'text/csv; charset=utf-8', disposition: `attachment; filename="${file}.csv"`, length: data.length });
@@ -244,7 +284,7 @@ export class BusinessController {
       const files = [];
       const counts: Record<string, number> = {};
       for (const one of EXPORT) {
-        const file = await csvFile(db, one.sql);
+        const file = await csvFile(db, one);
         files.push({ name: one.name, data: file.data });
         counts[one.name] = file.rows;
       }
