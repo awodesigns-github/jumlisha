@@ -15,6 +15,10 @@
  *   wrong tries, 14 days by the device clock since the server last answered for that person, or a
  *   device clock earlier than the last answer from our server, it needs internet again.
  * - Roles kept with a seal are replaced, never added to, on each online sign-in and each Me.
+ * - An onboarding helper's end date (CurrentBusiness.endsAt) is kept with the Me and with the seal.
+ *   From that time the device refuses to open or unlock for them, and shelf checks, also offline. The
+ *   time is the later of the device clock and the last answer from our server, so setting the clock
+ *   back does not give more time (and needs internet anyway, as above).
  * - Signing out keeps only the seals of managers and owners, for offline approvals by the next
  *   person; it keeps nothing else of the person who signed out.
  *
@@ -48,6 +52,8 @@ interface Seal {
   /** When our server last answered for this person, by the device clock. */
   onlineAt: number;
   wrongTries: number;
+  /** An onboarding helper's end of access in this business (ISO time), as the server last said. */
+  endsAt?: string | null;
 }
 
 interface KeptMe {
@@ -126,11 +132,74 @@ onServerAnswer((at) => {
   })().catch(() => undefined);
 });
 
+async function lastServerAnswer(): Promise<number> {
+  return Math.max(serverAt, (await read<number>('meta', 'serverAt').catch(() => undefined)) ?? 0);
+}
+
 /** The device clock went back before the last answer from our server, or the 14 days are over. */
 async function needsInternet(onlineAt: number): Promise<boolean> {
   const now = Date.now();
-  const lastAnswer = Math.max(serverAt, (await read<number>('meta', 'serverAt').catch(() => undefined)) ?? 0);
+  const lastAnswer = await lastServerAnswer();
   return now < lastAnswer || now < onlineAt || now - onlineAt > OFFLINE_DAYS * DAY_MS;
+}
+
+// ---- A helper's end date ----
+
+/** True when `endsAt` has passed. `now` must not be earlier than what the device has seen. */
+function passed(endsAt: string | null | undefined, now: number): boolean {
+  if (!endsAt) return false;
+  const end = Date.parse(endsAt);
+  // A date the device cannot read is treated as ended: it only ever comes for a helper.
+  return Number.isNaN(end) || now >= end;
+}
+
+/** The time to compare an end date with: never earlier than an answer our server already gave, nor `seenAt`. */
+async function trustedNow(seenAt = 0): Promise<number> {
+  return Math.max(Date.now(), await lastServerAnswer(), seenAt);
+}
+
+function endsAtIn(me: Me | undefined, businessId: string): string | null {
+  return me?.current?.id === businessId ? me.current.endsAt ?? null : null;
+}
+
+/** True when this person's access to this business has ended on this device: kept Me or seal. */
+async function endedFor(businessId: string, personId: string): Promise<boolean> {
+  const kept = await read<KeptMe>('me', [businessId, personId]).catch(() => undefined);
+  const seal = await read<Seal>('key', [businessId, personId]).catch(() => undefined);
+  const now = await trustedNow(Math.max(kept?.at ?? 0, seal?.onlineAt ?? 0));
+  return passed(endsAtIn(kept?.me, businessId), now) || passed(seal?.endsAt, now);
+}
+
+/**
+ * True when an onboarding helper's time in the chosen business is over, by the end date the server
+ * gave (kept on the device), also without internet. For the screens: check it when the app comes
+ * back to the front, and use helperEndsIn to stop at the time while it is open.
+ */
+export async function helperEnded(me: Me): Promise<boolean> {
+  if (!me.current) return false;
+  try {
+    if (passed(me.current.endsAt, await trustedNow())) return true;
+    return await endedFor(me.current.id, me.person.id);
+  } catch {
+    return passed(me.current.endsAt, Date.now());
+  }
+}
+
+/** Milliseconds until the helper's access ends by the device clock (0 when over), or null without an end date. */
+export function helperEndsIn(me: Me): number | null {
+  const endsAt = me.current?.endsAt;
+  if (!endsAt) return null;
+  const end = Date.parse(endsAt);
+  return Number.isNaN(end) ? 0 : Math.max(0, end - Date.now());
+}
+
+/** For shelf-store.ts: the person signed in here, in this business, may no longer work as a helper. */
+export async function accessEnded(businessId: string, personId: string): Promise<boolean> {
+  try {
+    return await endedFor(businessId, personId);
+  } catch {
+    return false;
+  }
 }
 
 // ---- Who is signed in ----
@@ -162,7 +231,10 @@ export async function rememberMe(me: Me): Promise<void> {
     for (const seal of seals) {
       const roles = seal.businessId === NO_BUSINESS ? [] : rolesIn(me, seal.businessId);
       if (roles === null) change.objectStore('key').delete([seal.businessId, seal.personId]);
-      else change.objectStore('key').put({ ...seal, ...contactOf(me), roles, approver: seal.approver && managing(roles), onlineAt: Date.now() });
+      else {
+        const endsAt = seal.businessId === businessId ? endsAtIn(me, businessId) : (seal.endsAt ?? null);
+        change.objectStore('key').put({ ...seal, ...contactOf(me), roles, approver: seal.approver && managing(roles), onlineAt: Date.now(), endsAt });
+      }
     }
     await saved;
   } catch {
@@ -204,8 +276,10 @@ export async function lastMe(): Promise<Me | null> {
 /**
  * GET /api/me, falling back to the device. `{ me, from: 'server' }` when our server answered,
  * `{ me, from: 'device' }` when it did not and someone is signed in here, `{ me: null }` when nobody is.
+ * From the device, `why` says why nobody is signed in: 'ended' (an onboarding helper's end date has
+ * passed) or 'expired' (14 days, or the clock went back). A helper whose time is over is not opened.
  */
-export async function openMe(): Promise<{ me: Me | null; from: 'server' | 'device' }> {
+export async function openMe(): Promise<{ me: Me | null; from: 'server' | 'device'; why?: 'ended' | 'expired' }> {
   const answer = await ask('GET', '/me', undefined, 8_000);
   if (answer.answered && answer.status === 200) {
     const me = answer.body as Me;
@@ -222,7 +296,9 @@ export async function openMe(): Promise<{ me: Me | null; from: 'server' | 'devic
     return { me: null, from: 'server' };
   }
   const kept = await lastKept();
-  if (!kept || (await needsInternet(kept.at))) return { me: null, from: 'device' };
+  if (!kept) return { me: null, from: 'device' };
+  if (kept.me.current && (await accessEnded(kept.me.current.id, kept.me.person.id))) return { me: null, from: 'device', why: 'ended' };
+  if (await needsInternet(kept.at)) return { me: null, from: 'device', why: 'expired' };
   return { me: kept.me, from: 'device' };
 }
 
@@ -284,7 +360,8 @@ export async function rememberPassword(me: Me, password: string): Promise<void> 
     for (const [businessId, roles] of businesses) {
       const approver = deviceKey !== null && managing(roles);
       const bytes = approver ? deviceKey! : crypto.getRandomValues(new Uint8Array(32));
-      seals.push(await sealWith(key, salt, bytes, { businessId, personId: me.person.id, ...contactOf(me), roles, approver }));
+      const endsAt = endsAtIn(me, businessId);
+      seals.push(await sealWith(key, salt, bytes, { businessId, personId: me.person.id, ...contactOf(me), roles, approver, endsAt }));
     }
     const held = await sealsOf(me.person.id);
     const database = await db();
@@ -328,8 +405,11 @@ export async function rememberApprover(deviceKey: DeviceKey, login: string, busi
   }
 }
 
-/** 'ok', 'wrong', 'locked' (5 wrong tries: needs internet), 'expired' (14 days, or the clock went back: needs internet), 'none' (nothing kept). */
-export type OfflineCheck = 'ok' | 'wrong' | 'locked' | 'expired' | 'none';
+/**
+ * 'ok', 'wrong', 'locked' (5 wrong tries: needs internet), 'expired' (14 days, or the clock went back:
+ * needs internet), 'ended' (an onboarding helper's end date has passed), 'none' (nothing kept).
+ */
+export type OfflineCheck = 'ok' | 'wrong' | 'locked' | 'expired' | 'ended' | 'none';
 
 type Opened = { check: 'ok'; bytes: Uint8Array } | { check: Exclude<OfflineCheck, 'ok'> };
 
@@ -337,6 +417,7 @@ type Opened = { check: 'ok'; bytes: Uint8Array } | { check: Exclude<OfflineCheck
 async function open(at: [string, string], password: string): Promise<Opened> {
   const seal = await read<Seal>('key', at);
   if (!seal) return { check: 'none' };
+  if (await endedFor(at[0], at[1])) return { check: 'ended' };
   if (await needsInternet(seal.onlineAt)) return { check: 'expired' };
   if (seal.wrongTries >= OFFLINE_TRIES) return { check: 'locked' };
   const tries = seal.wrongTries + 1;
@@ -371,7 +452,7 @@ export async function canUnlockOffline(personId: string): Promise<boolean> {
   try {
     const current = await read<Current>('meta', 'current');
     const seal = current?.personId === personId ? await read<Seal>('key', [current.businessId, personId]) : undefined;
-    return Boolean(seal && seal.wrongTries < OFFLINE_TRIES && !(await needsInternet(seal.onlineAt)));
+    return Boolean(seal && seal.wrongTries < OFFLINE_TRIES && !(await needsInternet(seal.onlineAt)) && !(await endedFor(seal.businessId, personId)));
   } catch {
     return false;
   }

@@ -10,10 +10,13 @@
  * - shelfSummary asks GET /api/shelf-checks?categoryId= when online, and adds what this device has
  *   not sent yet. Offline it is made from this device's checks and the products copy, and says so.
  * - A price a helper sees is only a suggestion; the server keeps it for the owner.
- * - Onboarding helper, stock keeper, manager or owner (the same people as add_products).
+ * - Onboarding helper, stock keeper, manager or owner (the same people as add_products). An onboarding
+ *   helper whose end date has passed is refused, also offline: ShelfError 'not_allowed' with `ended`
+ *   true (offline-sign-in.ts keeps the end date; a clock set back does not extend it).
  */
 import { can, readBarcode, type ShelfCheck, type ShelfCheckSaved, type ShelfSummary } from '@jumlisha/shared';
 import { done, result, strict } from './idb';
+import { accessEnded } from './offline-sign-in';
 import { productsOnDevice } from './products-copy';
 import { deviceWork, onSent, queued, SaleStoreError, type DeviceWork, type Waiting } from './sale-store';
 import { ask } from './server';
@@ -33,8 +36,12 @@ export interface ShelfCheckOnDevice {
 export type ShelfErrorCode = 'no_business' | 'no_storage' | 'not_allowed' | 'price_not_whole' | 'name_missing' | 'barcode_invalid' | 'item_missing';
 
 export class ShelfError extends Error {
-  constructor(readonly code: ShelfErrorCode) {
-    super(code);
+  constructor(
+    readonly code: ShelfErrorCode,
+    /** With 'not_allowed': the onboarding helper's time is over (show "Your time as a helper has ended"). */
+    readonly ended = false,
+  ) {
+    super(ended ? 'helper_ended' : code);
   }
 }
 
@@ -48,7 +55,8 @@ async function work(): Promise<DeviceWork> {
     if (error instanceof SaleStoreError && (error.code === 'no_business' || error.code === 'no_storage')) throw new ShelfError(error.code);
     throw error;
   }
-  if (!can(w.roles, 'add_products')) throw new ShelfError('not_allowed');
+  if (!can(w.roles, 'check_shelves')) throw new ShelfError('not_allowed');
+  if (await accessEnded(w.businessId, w.personId)) throw new ShelfError('not_allowed', true);
   return w;
 }
 

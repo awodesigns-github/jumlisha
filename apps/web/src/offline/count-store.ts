@@ -19,7 +19,7 @@ import { done, result, strict } from './idb';
 import {
   deviceWork, onSent, queued, reloadPending, sendNow, SaleStoreError, type CountLineBody, type DeviceWork, type SetAside, type Waiting,
 } from './sale-store';
-import { ask, reasonOf, serverHeardRecently } from './server';
+import { ask, reasonOf } from './server';
 import { refreshStock } from './stock-copy';
 
 /** A count as the device keeps it. */
@@ -210,7 +210,12 @@ export async function acceptCount(countId: string): Promise<Accepted> {
     result(read.objectStore('countLine').index('count').getAll(countId) as IDBRequest<CountedLine[]>),
   ]);
   if (aside.some(ofCount(countId))) throw new CountError('set_aside');
-  if (waiting.some(ofCount(countId))) throw new CountError(serverHeardRecently() ? 'not_sent' : 'offline');
+  if (waiting.some(ofCount(countId))) {
+    // Still waiting: our server not answering now is "offline", even if it answered a moment ago.
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) throw new CountError('offline');
+    const heard = await ask('GET', '/health', undefined, 5_000);
+    throw new CountError(heard.answered ? 'not_sent' : 'offline');
+  }
   const lastCounted = lines.reduce((last, line) => (line.countedAt > last ? line.countedAt : last), count.deviceTime);
   const othersWaiting = waiting.filter(
     (one) => one.kind === 'sale' && one.personId !== w.personId && ((one.body as { deviceTime?: string }).deviceTime ?? '') <= lastCounted,

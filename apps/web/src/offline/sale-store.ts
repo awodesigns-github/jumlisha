@@ -586,7 +586,7 @@ export async function askApproval(action: ApprovalAction, login: string, passwor
   }
   const checked = await checkApproverOffline(login, password, s.businessId);
   if (!checked.ok) {
-    const why = checked.why === 'none' ? 'unknown_offline' : checked.why === 'wrong' ? 'wrong_sign_in' : checked.why;
+    const why = checked.why === 'none' ? 'unknown_offline' : checked.why === 'wrong' ? 'wrong_sign_in' : checked.why === 'ended' ? 'not_allowed' : checked.why;
     return { ok: false, why };
   }
   if (checked.personId === s.personId && !checked.isOwner) return { ok: false, why: 'not_allowed' };

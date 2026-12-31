@@ -9,8 +9,10 @@
  * - XLSX: the first sheet, with read-excel-file, loaded only when needed. Numbers are taken as the
  *   text written in the file, never through a JavaScript number, so a long barcode keeps every digit;
  *   a number shown with leading zeros (format 0000000000000) gets them back. Formulas are never run:
- *   the value the spreadsheet saved is read. The zip is checked before it is opened, so a small file
- *   that unpacks to something huge is refused.
+ *   the value the spreadsheet saved is read. Before read-excel-file opens it, every file in the zip is
+ *   unpacked here and its real bytes counted, whatever the zip says: past 50 MB in all it is too_big.
+ *   Each sheet is scanned on the way: more than 11,000 rows, a row number past 11,000 or a column past
+ *   256 stops it too (read-excel-file fills every gap with empty cells, so one far cell would be huge).
  * - Every cell is text, trimmed. A cell starting with = + - @ stays as it is: it is data, shown as text
  *   and made safe by the server when downloaded.
  * - The first row that is not empty is the header. guessMapping matches it in English and Kiswahili;
@@ -20,8 +22,12 @@ import type { ImportNew, ImportRow } from '@jumlisha/shared';
 
 export const IMPORT_MAX_BYTES = 5 * 1024 * 1024;
 export const IMPORT_MAX_ROWS = 10_000;
-/** What an XLSX may unpack to. A 10,000-row list is a few MB. */
-const XLSX_MAX_UNPACKED = 60 * 1024 * 1024;
+/** What an XLSX may really unpack to, all its files together. A 10,000-row list is a few MB. */
+export const XLSX_MAX_UNPACKED = 50 * 1024 * 1024;
+/** Rows a sheet may hold, and the highest row number in it: the list, its header, and room for empty rows. */
+const XLSX_MAX_SHEET_ROWS = IMPORT_MAX_ROWS + 1_000;
+/** The highest column (IV). */
+const XLSX_MAX_COLUMN = 256;
 
 export const IMPORT_FIELDS = ['name', 'price', 'cost', 'barcode', 'category', 'stock'] as const;
 export type ImportField = (typeof IMPORT_FIELDS)[number];
@@ -43,7 +49,7 @@ export interface ImportFile {
 }
 
 export type ImportFileProblem =
-  /** More than 5 MB, or an XLSX that unpacks to more than 60 MB. */
+  /** More than 5 MB, or an XLSX that unpacks to more than 50 MB or has a cell past column 256. */
   | 'too_big'
   | 'too_many_rows'
   /** Not .csv or .xlsx (an old .xls, a PDF, a picture). */
@@ -248,10 +254,127 @@ export function rowsFromCells(cells: (DetailedCell | null | undefined)[][]): str
   return cells.map((row) => Array.from(row ?? [], (cell) => (cell ? cellText(cell.value, cell.format) : '')));
 }
 
+interface ZipEntry {
+  name: string;
+  method: number;
+  /** Where the packed bytes start and end in the file. */
+  from: number;
+  to: number;
+}
+
+/** The files in the zip, from its central directory. Null when it is not a zip we can read. */
+function zipEntries(bytes: Uint8Array): ZipEntry[] | null {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const lowest = Math.max(0, bytes.length - 65_557);
+  let end = -1;
+  for (let i = bytes.length - 22; i >= lowest; i--) {
+    if (view.getUint32(i, true) === 0x06054b50) {
+      end = i;
+      break;
+    }
+  }
+  if (end < 0) return null;
+  const count = view.getUint16(end + 10, true);
+  let at = view.getUint32(end + 16, true);
+  const names = new TextDecoder();
+  const entries: ZipEntry[] = [];
+  for (let k = 0; k < count; k++) {
+    if (at + 46 > bytes.length || view.getUint32(at, true) !== 0x02014b50) return null;
+    const method = view.getUint16(at + 10, true);
+    const packed = view.getUint32(at + 20, true);
+    const nameLength = view.getUint16(at + 28, true);
+    const local = view.getUint32(at + 42, true);
+    if (packed === 0xffffffff || local === 0xffffffff || at + 46 + nameLength > bytes.length) return null;
+    const name = names.decode(bytes.subarray(at + 46, at + 46 + nameLength));
+    if (local + 30 > bytes.length || view.getUint32(local, true) !== 0x04034b50) return null;
+    const from = local + 30 + view.getUint16(local + 26, true) + view.getUint16(local + 28, true);
+    const to = from + packed;
+    if (to > bytes.length) return null;
+    entries.push({ name, method, from, to });
+    at += 46 + nameLength + view.getUint16(at + 30, true) + view.getUint16(at + 32, true);
+  }
+  return entries;
+}
+
+/** Counts the rows of a sheet and finds its highest row and column, a piece of XML at a time. */
+class SheetScan {
+  private rest = '';
+  private rows = 0;
+  private readonly text = new TextDecoder('utf-8');
+
+  add(chunk: Uint8Array | null): void {
+    // Whole tags only: a tag never holds a "<", so everything before the last one is complete.
+    const text = this.rest + (chunk ? this.text.decode(chunk, { stream: true }) : this.text.decode());
+    const cut = chunk ? text.lastIndexOf('<') : text.length;
+    // No "<" at all: no tag starts here, and none was waiting (what waits always starts with "<").
+    const done = cut < 0 ? '' : text.slice(0, cut);
+    this.rest = cut < 0 ? '' : text.slice(cut);
+    if (this.rest.length > 1024 * 1024) throw new ImportFileError('too_big');
+    for (const m of done.matchAll(/<(?:[\w.-]+:)?row\b([^>]*)>/g)) {
+      if (++this.rows > XLSX_MAX_SHEET_ROWS) throw new ImportFileError('too_many_rows');
+      const r = /\br\s*=\s*["'](\d+)["']/.exec(m[1] ?? '');
+      if (r && Number(r[1]) > XLSX_MAX_SHEET_ROWS) throw new ImportFileError('too_many_rows');
+    }
+    for (const m of done.matchAll(/<(?:[\w.-]+:)?c\b[^>]*?\br\s*=\s*["']\$?([A-Za-z]+)\$?(\d+)["']/g)) {
+      const letters = (m[1] ?? '').toUpperCase();
+      if (letters.length > 2) throw new ImportFileError('too_big');
+      let column = 0;
+      for (const letter of letters) column = column * 26 + (letter.charCodeAt(0) - 64);
+      if (column > XLSX_MAX_COLUMN) throw new ImportFileError('too_big');
+      if (Number(m[2]) > XLSX_MAX_SHEET_ROWS) throw new ImportFileError('too_many_rows');
+    }
+  }
+}
+
+/**
+ * Unpacks every file in the zip, counting the real bytes, and stops as soon as they pass the cap.
+ * Throws ImportFileError too_big, too_many_rows or unreadable. Needs DecompressionStream.
+ */
+export async function checkXlsx(bytes: Uint8Array, maxUnpacked = XLSX_MAX_UNPACKED): Promise<void> {
+  const entries = zipEntries(bytes);
+  if (!entries || entries.length === 0) throw new ImportFileError('unreadable');
+  // What the zip says first: a quick no for an honest big file.
+  const declared = unpackedSize(bytes);
+  if (declared === null) throw new ImportFileError('unreadable');
+  if (declared > maxUnpacked) throw new ImportFileError('too_big');
+  if (typeof DecompressionStream === 'undefined') throw new ImportFileError('unreadable');
+  let total = 0;
+  for (const entry of entries) {
+    if (entry.name.endsWith('/')) continue;
+    const sheet = /^xl\/worksheets\/[^/]+\.xml$/i.test(entry.name) ? new SheetScan() : null;
+    const packed = bytes.subarray(entry.from, entry.to);
+    if (entry.method === 0) {
+      total += packed.length;
+      if (total > maxUnpacked) throw new ImportFileError('too_big');
+      sheet?.add(packed);
+      sheet?.add(null);
+      continue;
+    }
+    if (entry.method !== 8) throw new ImportFileError('unreadable');
+    const reader = new Blob([packed as BlobPart]).stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader();
+    try {
+      for (;;) {
+        let next: ReadableStreamReadResult<Uint8Array>;
+        try {
+          next = await reader.read();
+        } catch {
+          throw new ImportFileError('unreadable');
+        }
+        if (next.done) break;
+        total += next.value.length;
+        if (total > maxUnpacked) throw new ImportFileError('too_big');
+        sheet?.add(next.value);
+      }
+      sheet?.add(null);
+    } catch (error) {
+      await reader.cancel().catch(() => undefined);
+      throw error;
+    }
+  }
+}
+
 async function readXlsx(bytes: Uint8Array): Promise<string[][]> {
-  const unpacked = unpackedSize(bytes);
-  if (unpacked === null) throw new ImportFileError('unreadable');
-  if (unpacked > XLSX_MAX_UNPACKED) throw new ImportFileError('too_big');
+  await checkXlsx(bytes);
   const { readSheet } = await import('read-excel-file/browser');
   let cells: DetailedCell[][];
   try {
@@ -259,6 +382,7 @@ async function readXlsx(bytes: Uint8Array): Promise<string[][]> {
   } catch {
     throw new ImportFileError('unreadable');
   }
+  if (cells.length > XLSX_MAX_SHEET_ROWS) throw new ImportFileError('too_many_rows');
   return rowsFromCells(cells);
 }
 
