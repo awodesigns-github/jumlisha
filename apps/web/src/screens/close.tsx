@@ -1,4 +1,4 @@
-import { can, DENOMINATIONS, formatShillings, type Approval, type CashMovement, type CurrentBusiness, type Me, type ShiftCounted } from '@jumlisha/shared';
+import { can, DENOMINATIONS, formatShillings, type Approval, type CashMovement, type CurrentBusiness, type Me, type ShiftCounted, type ShiftState } from '@jumlisha/shared';
 import { ArrowLeft, Lock } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router';
@@ -508,6 +508,24 @@ function StrandedClose({ me }: { me: Me }) {
   const name = (useLocation().state as { name?: string } | null)?.name ?? '';
   const [counted, setCounted] = useState<(ShiftCounted & { deviceTime: string }) | null>(null);
   const [closed, setClosed] = useState(false);
+  // A till counted before its device was removed goes straight on to closing. Unknown (offline) counts again.
+  const [state, setState] = useState<ShiftState | 'unknown' | null>(null);
+  useEffect(() => {
+    let live = true;
+    api
+      .shiftState(shiftId)
+      .then((found) => {
+        if (!live) return;
+        setState(found);
+        if (found.count) setCounted({ ...found.count, deviceTime: new Date().toISOString() });
+        if (found.state === 'closed') setClosed(true);
+      })
+      .catch(() => live && setState('unknown'));
+    return () => {
+      live = false;
+    };
+  }, [shiftId]);
+  if (state === null) return <div className="min-h-dvh bg-background" />;
 
   if (closed && counted) {
     return (

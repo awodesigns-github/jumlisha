@@ -1,4 +1,4 @@
-import { formatShillings, type AttentionItem, type CurrentBusiness, type Me, type SaleDetail, type SaleRow, type Today } from '@jumlisha/shared';
+import { can, formatShillings, type AttentionItem, type CurrentBusiness, type Me, type SaleDetail, type SaleRow, type Today } from '@jumlisha/shared';
 import { Banknote, ChevronRight, ClipboardCheck, Lock, RotateCcw, TriangleAlert, UserX, WifiOff } from 'lucide-react';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { useNavigate, useParams } from 'react-router';
@@ -91,6 +91,7 @@ function TodayView({ me, current }: { me: Me; current: CurrentBusiness }) {
   const shown = data?.date === date ? data : null;
   const late = useLate(!shown && !failure);
   const [open, setOpen] = useState<AttentionItem | null>(null);
+  const isOwner = can(current.roles, 'run_business');
   const unseen = shown?.needsAttention.filter((item) => !item.seen) ?? [];
   const seen = shown?.needsAttention.filter((item) => item.seen) ?? [];
   const count = unseen.length;
@@ -131,20 +132,29 @@ function TodayView({ me, current }: { me: Me; current: CurrentBusiness }) {
             </TextButton>
             <SectionTitle>{t.today.tills}</SectionTitle>
             <CardList label={t.today.tills}>
-              {shown.tills.map((till) => (
-                <CardRow
-                  key={till.tillId}
-                  title={till.name || fill(t.today.tillName, { n: till.tillNumber })}
-                  detail={t.today.state[till.state]}
-                  end={
-                    till.difference !== null && till.difference !== 0 ? (
-                      <Badge tone="attention">
-                        {fill(till.difference < 0 ? t.today.differenceMissing : t.today.differenceExtra, { amount: formatShillings(Math.abs(till.difference)) })}
-                      </Badge>
-                    ) : undefined
-                  }
-                />
-              ))}
+              {shown.tills.map((till) => {
+                const name = till.name || fill(t.today.tillName, { n: till.tillNumber });
+                // A removed device's till: only the owner counts and closes it, from here.
+                const stranded = till.deviceRemoved && till.shiftId !== null && till.state !== 'closed' && isOwner;
+                return (
+                  <CardRow
+                    key={till.tillId}
+                    title={name}
+                    detail={till.deviceRemoved && till.state !== 'closed' && till.state !== 'idle' ? `${t.today.state[till.state]}. ${t.today.deviceRemoved}` : t.today.state[till.state]}
+                    end={
+                      <>
+                        {till.difference !== null && till.difference !== 0 && (
+                          <Badge tone="attention">
+                            {fill(till.difference < 0 ? t.today.differenceMissing : t.today.differenceExtra, { amount: formatShillings(Math.abs(till.difference)) })}
+                          </Badge>
+                        )}
+                        {stranded && <RowArrow />}
+                      </>
+                    }
+                    onClick={stranded ? () => void navigate(`/today/till/${till.shiftId}`, { state: { name } }) : undefined}
+                  />
+                );
+              })}
             </CardList>
             <Sellers t={t} today={shown} />
           </>
@@ -362,7 +372,8 @@ function Sales({ me, current }: { me: Me; current: CurrentBusiness }) {
   const [failure, setFailure] = useState<ApiFailure | null>(null);
   const [turn, setTurn] = useState(0);
   const [loading, setLoading] = useState(false);
-  const tills = useRead(() => api.today(), []).data?.tills ?? [];
+  const day = useRead(() => api.today(), []).data;
+  const tills = day?.tills ?? [];
   const late = useLate(rows === null && !failure);
 
   useEffect(() => {
@@ -440,6 +451,9 @@ function Sales({ me, current }: { me: Me; current: CurrentBusiness }) {
         )}
         {failure && <ReadProblem failure={failure} onRetry={() => setTurn(turn + 1)} />}
         {rows === null && !failure && late && <p className="type-body text-muted-foreground">{t.common.loadingSlow}</p>}
+        {/* Figma 9.3: today's best and slow sellers above the list. */}
+        {period === 'today' && day && <Sellers t={t} today={day} />}
+        {period === 'today' && day && (day.sellingMost.length > 0 || day.notMoving.length > 0) && rows && rows.length > 0 && <SectionTitle>{t.sales.title}</SectionTitle>}
         {rows && rows.length === 0 && <p className="type-body text-muted-foreground">{t.sales.none}</p>}
         {rows && rows.length > 0 && (
           <div className="shape overflow-hidden bg-card">

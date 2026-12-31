@@ -1,4 +1,4 @@
-import { can, EXPORT_FILES, type BusinessDetails, type CurrentBusiness, type DeviceRow, type HowItLooks, type Me } from '@jumlisha/shared';
+import { can, EXPORT_FILES, type BusinessDetails, type ExportFile, type CurrentBusiness, type DeviceRow, type HowItLooks, type Me } from '@jumlisha/shared';
 import { Download, Lock, LogOut, MonitorSmartphone, Store, SunMoon, UserRound, Users } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
@@ -13,7 +13,7 @@ import { currentLook, keepLook } from '../ui/theme';
 import { say } from '../ui/toast';
 import { useOnline } from '../offline/server';
 import { api, asFailure } from './api';
-import { shopDayTime, useLate } from './day-parts';
+import { shopDate, shopDayTime, useLate } from './day-parts';
 import { SignedIn } from './home';
 import { NotAllowed } from './not-allowed';
 import { ErrorNotice, useAction } from './parts';
@@ -282,20 +282,36 @@ export function DownloadScreen() {
   return <OwnerOnly>{(me, current) => <DownloadView me={me} current={current} />}</OwnerOnly>;
 }
 
+/** Products, stock and people are always whole; the other files can be limited to a period. */
+const WHOLE_FILES: readonly ExportFile[] = ['products', 'stock', 'people'];
+
 function DownloadView({ me, current }: { me: Me; current: CurrentBusiness }) {
   const { t } = useText();
   const online = useOnline() === 'online';
+  const [period, setPeriod] = useState<'month' | 'year' | 'all'>('month');
+  const today = shopDate(new Date());
+  const range = period === 'all' ? undefined : { from: period === 'month' ? `${today.slice(0, 7)}-01` : `${today.slice(0, 4)}-01-01`, to: today };
   return (
     <AppScreen title={t.download.title} back="/more" {...shellOf(me, current)}>
       <div className="flex w-full flex-col gap-16 lg:max-w-[560px]">
         {!online && <Notice tone="attention" title={t.download.needsInternet} />}
+        <Chips
+          label={t.download.period}
+          value={period}
+          onChange={setPeriod}
+          options={[
+            { value: 'month', label: t.download.thisMonth },
+            { value: 'year', label: t.download.thisYear },
+            { value: 'all', label: t.download.everything },
+          ]}
+        />
         <CardList label={t.download.oneFile}>
           {EXPORT_FILES.map((file) => (
             <CardRow
               key={file}
               title={t.download.files[file].title}
               detail={t.download.files[file].detail}
-              download={api.fileAddress(file)}
+              download={api.fileAddress(file, WHOLE_FILES.includes(file) ? undefined : range)}
               end={
                 <>
                   <span className="type-strong shrink-0 text-foreground">{t.download.excel}</span>

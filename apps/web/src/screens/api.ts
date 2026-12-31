@@ -12,6 +12,7 @@ import type {
   ShiftClose,
   ShiftCount,
   ShiftCounted,
+  ShiftState,
   ApprovalAsk,
   ApprovalToken,
   StockSummary,
@@ -203,6 +204,8 @@ export const api = {
    * The till's own device goes through day-store instead.
    */
   countStranded: (shiftId: string, body: ShiftCount) => call<ShiftCounted>('POST', `/shifts/${token(shiftId)}/count`, body),
+  /** Where a shift stands; the expected amount only once it is counted. */
+  shiftState: (shiftId: string) => call<ShiftState>('GET', `/shifts/${token(shiftId)}`),
   approve: (body: ApprovalAsk) => call<ApprovalToken>('POST', '/approvals', body),
   closeStranded: (shiftId: string, body: ShiftClose) => call<void>('POST', `/shifts/${token(shiftId)}/close`, body),
   sales: (query: { from?: string; to?: string; tillId?: string; cursor?: string }) => {
@@ -220,7 +223,8 @@ export const api = {
   /** Everything as CSV files in one zip, for a plain download link. Owner only; the server records it. */
   everythingAddress: '/api/export.zip',
   /** One file of it alone (9.8). */
-  fileAddress: (file: ExportFile) => `/api/export/${token(file)}.csv`,
+  fileAddress: (file: ExportFile, period?: { from: string; to: string }) =>
+    `/api/export/${token(file)}.csv${period ? `?from=${token(period.from)}&to=${token(period.to)}` : ''}`,
 };
 
 /** The device id, made once and kept in this browser. */

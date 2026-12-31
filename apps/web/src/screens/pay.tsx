@@ -1,4 +1,4 @@
-import { can, formatShillings, type ApprovalAction, type BaseUnit, type CurrentBusiness, type Me, type PaymentMethod } from '@jumlisha/shared';
+import { can, formatShillings, MOBILE_MONEY_PROVIDERS, type ApprovalAction, type MobileMoneyProvider, type BaseUnit, type CurrentBusiness, type Me, type PaymentMethod } from '@jumlisha/shared';
 import { ArrowLeft, Banknote, CreditCard, Landmark, Printer, Send, Smartphone, Split, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Navigate, useNavigate } from 'react-router';
@@ -16,7 +16,7 @@ import type { Text } from '../ui/text/en';
 import { say } from '../ui/toast';
 import { printSlip, quantityText, shareSlip, slipOf, swapSlipOf, timeText, type SlipData } from '../devices/slip';
 import { useScanner } from '../devices/scanner';
-import { addPayment, approvalsNeeded, finishSale, removePayment, SaleStoreError, useSaleStore, type DraftPayment, type Finished, type PaymentProblem, type SaleSnapshot } from '../offline/sale-store';
+import { addPayment, approvalsNeeded, discountReasonNeeded, finishSale, removePayment, SaleStoreError, useSaleStore, type DraftPayment, type Finished, type PaymentProblem, type SaleSnapshot } from '../offline/sale-store';
 import { SignedIn } from './home';
 import { NotAllowed } from './not-allowed';
 import { useProducts } from './products-data';
@@ -72,12 +72,30 @@ function quickAmounts(left: number): number[] {
   return [...out].sort((a, b) => a - b).slice(0, 3);
 }
 
+/** Figma 4.2 "Which one?": the mobile money network, kept with the payment. */
+function NetworkChoice({ value, onChange }: { value: MobileMoneyProvider | null; onChange: (next: MobileMoneyProvider) => void }) {
+  const { t } = useText();
+  return (
+    <div className="flex flex-col gap-8">
+      <p className="type-label-small text-foreground">{t.pay.whichOne}</p>
+      <Chips
+        label={t.pay.whichOne}
+        // Nothing chosen yet matches no option.
+        value={(value ?? '') as MobileMoneyProvider}
+        onChange={onChange}
+        options={MOBILE_MONEY_PROVIDERS.map((one) => ({ value: one, label: t.pay.providers[one] }))}
+      />
+    </div>
+  );
+}
+
 function problemTextOf(t: Text, problem: PaymentProblem, left: number): string {
   if (problem === 'reference_needed') return t.pay.refNeeded;
   if (problem === 'reference_invalid') return t.pay.refWrong;
   if (problem === 'more_than_left') return fill(t.pay.moreThanLeft, { left: formatShillings(left) });
   if (problem === 'already_paid') return t.pay.alreadyPaid;
   if (problem === 'too_many') return t.pay.tooMany;
+  if (problem === 'provider_needed') return t.pay.providerNeeded;
   return t.pay.amountWrong;
 }
 
@@ -90,6 +108,7 @@ function Pay({ sale, onFinishing, onFinished }: { sale: SaleSnapshot; onFinishin
   const [method, setMethod] = useState<PaymentMethod>('cash');
   const [given, setGiven] = useState('');
   const [reference, setReference] = useState('');
+  const [provider, setProvider] = useState<MobileMoneyProvider | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [sheet, setSheet] = useState<'split' | { approve: ApprovalAction } | null>(null);
@@ -106,7 +125,7 @@ function Pay({ sale, onFinishing, onFinished }: { sale: SaleSnapshot; onFinishin
 
   useEffect(() => {
     setProblem(null);
-  }, [method, given, reference]);
+  }, [method, given, reference, provider]);
 
   const finish = async () => {
     onFinishing(true);
@@ -116,7 +135,9 @@ function Pay({ sale, onFinishing, onFinished }: { sale: SaleSnapshot; onFinishin
     } catch (error) {
       onFinishing(false);
       const code = error instanceof SaleStoreError ? error.code : 'server';
-      setProblem(code === 'approval_needed' ? t.pay.approvalNeeded : code === 'not_paid' ? t.pay.notPaid : t.pay.saveFailed);
+      setProblem(
+        code === 'approval_needed' ? t.pay.approvalNeeded : code === 'not_paid' ? t.pay.notPaid : code === 'discount_reason' ? t.pay.discountReason : t.pay.saveFailed,
+      );
     }
   };
 
@@ -126,13 +147,18 @@ function Pay({ sale, onFinishing, onFinished }: { sale: SaleSnapshot; onFinishin
     setBusy(true);
     setProblem(null);
     try {
+      // A discount needs its reason before anything is taken.
+      if (discountReasonNeeded()) {
+        setProblem(t.pay.discountReason);
+        return;
+      }
       if (left > 0) {
         if (cashIn && short) {
           setProblem(fill(t.pay.notEnough, { amount: formatShillings(left - givenAmount!) }));
           return;
         }
         const amount = cashIn ? (givenAmount ?? left) : left;
-        const result = await addPayment(method, amount, cashIn ? null : reference);
+        const result = await addPayment(method, amount, cashIn ? null : reference, method === 'mobile_money' ? provider : null);
         if (!result.ok) {
           setProblem(problemTextOf(t, result.problem, left));
           return;
@@ -148,7 +174,7 @@ function Pay({ sale, onFinishing, onFinished }: { sale: SaleSnapshot; onFinishin
 
   // After an approval or a part paid, finishing needs nothing more than Finish.
   const ready = left === 0 && needs.length === 0;
-  const methodName = method === 'cash' ? t.pay.methods.cash : t.pay.methods[method];
+  const methodName = method === 'mobile_money' && provider ? t.pay.providers[provider] : t.pay.methods[method];
 
   const tiles = (
     <div role="radiogroup" aria-label={t.pay.how} className="grid grid-cols-2 gap-12">
@@ -303,6 +329,9 @@ function Pay({ sale, onFinishing, onFinished }: { sale: SaleSnapshot; onFinishin
             options={[...METHODS.map((one) => ({ value: one, label: t.pay.short[one] })), { value: 'split' as PaymentMethod, label: t.pay.split }]}
           />
         )}
+        {left > 0 && method === 'mobile_money' && (
+          <NetworkChoice value={provider} onChange={setProvider} />
+        )}
         {left > 0 && cashIn && (
           <div className="flex flex-col gap-8">
             <p className="type-label-small hidden text-foreground lg:block">{t.pay.cashGiven}</p>
@@ -371,6 +400,7 @@ function SplitSheet({ open, left, onClose }: { open: boolean; left: number; onCl
   const [method, setMethod] = useState<PaymentMethod>('cash');
   const [amount, setAmount] = useState('');
   const [reference, setReference] = useState('');
+  const [provider, setProvider] = useState<MobileMoneyProvider | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
@@ -390,7 +420,11 @@ function SplitSheet({ open, left, onClose }: { open: boolean; left: number; onCl
     }
     setBusy(true);
     try {
-      const result = await addPayment(method, value, method === 'cash' ? null : reference);
+      if (discountReasonNeeded()) {
+        setProblem(t.pay.discountReason);
+        return;
+      }
+      const result = await addPayment(method, value, method === 'cash' ? null : reference, method === 'mobile_money' ? provider : null);
       if (!result.ok) {
         setProblem(problemTextOf(t, result.problem, left));
         return;
@@ -430,6 +464,7 @@ function SplitSheet({ open, left, onClose }: { open: boolean; left: number; onCl
         }}
       >
         <Chips label={t.pay.how} className="flex-wrap" value={method} onChange={setMethod} options={METHODS.map((one) => ({ value: one, label: t.pay.methods[one] }))} />
+        {method === 'mobile_money' && <NetworkChoice value={provider} onChange={setProvider} />}
         <TextField label={t.split.amount} inputMode="numeric" autoFocus value={amount} onChange={(event) => setAmount(event.target.value)} />
         {method !== 'cash' && (
           <TextField

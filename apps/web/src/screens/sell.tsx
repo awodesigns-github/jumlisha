@@ -1,4 +1,4 @@
-import { can, formatShillings, percentOf, readBarcode, type ApprovalAction, type Category, type CurrentBusiness, type Me, type Product } from '@jumlisha/shared';
+import { can, DISCOUNT_REASONS, formatShillings, percentOf, readBarcode, type ApprovalAction, type Category, type CurrentBusiness, type DiscountReason, type Me, type Product } from '@jumlisha/shared';
 import { Home, Lock, LogOut, Menu, Package, Pause, RotateCcw, Settings, Tag, Trash2, Inbox, Wallet } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router';
@@ -19,7 +19,7 @@ import { say } from '../ui/toast';
 import { useScanner } from '../devices/scanner';
 import { findOnDevice } from '../offline/products-copy';
 import {
-  addItem, approvalsNeeded, cancelSwap, parkSale, removeLine, resumeParked, setLineDiscount, setQuantity, setSaleDiscount, startSale, useSaleStore,
+  addItem, approvalsNeeded, cancelSwap, parkSale, removeLine, resumeParked, setLineDiscount, setQuantity, setDiscountReason, setSaleDiscount, startSale, useSaleStore,
   type Draft, type ItemToAdd, type SaleSnapshot, type Totals,
 } from '../offline/sale-store';
 import { checkStorage } from '../offline/storage';
@@ -856,6 +856,9 @@ function DiscountSheet({ current, draft, totals, lineId, onClose, onGiven }: {
   const [mode, setMode] = useState<'amount' | 'percent'>('amount');
   const [typed, setTyped] = useState(before > 0 ? String(before) : '');
   const [tried, setTried] = useState(false);
+  // One reason for the whole sale's discounts, kept with the sale.
+  const [reason, setReason] = useState<DiscountReason | null>(draft.discountReason ?? null);
+  const [note, setNote] = useState(draft.discountNote ?? '');
   if (!totals || (lineId && !line)) return null;
 
   // What the discount is taken from: the line before any discount, or the lines after their own.
@@ -869,12 +872,16 @@ function DiscountSheet({ current, draft, totals, lineId, onClose, onGiven }: {
   const over = limit !== null && amount !== null && amount > limit;
   const after = totals.total + before - (amount ?? 0);
 
+  const reasonMissing = amount !== null && amount > 0 && !reason;
+  const noteMissing = amount !== null && amount > 0 && reason === 'other' && !note.trim();
   const give = () => {
     setTried(true);
-    if (amount === null || tooMuch) return;
+    if (amount === null || tooMuch || reasonMissing || noteMissing) return;
+    const was = { reason: draft.discountReason ?? null, note: draft.discountNote ?? null };
     try {
       if (line) setLineDiscount(line.id, amount);
       else setSaleDiscount(amount);
+      if (amount > 0 || others > 0) setDiscountReason(reason, reason === 'other' ? note.trim().slice(0, 200) : null);
     } catch {
       return;
     }
@@ -882,6 +889,7 @@ function DiscountSheet({ current, draft, totals, lineId, onClose, onGiven }: {
       try {
         if (line) setLineDiscount(line.id, before);
         else setSaleDiscount(before);
+        setDiscountReason(was.reason, was.note);
       } catch {
         // The sale changed meanwhile; nothing to put back.
       }
@@ -938,6 +946,26 @@ function DiscountSheet({ current, draft, totals, lineId, onClose, onGiven }: {
           hint={limit !== null ? fill(over ? t.discount.overLimit : t.discount.limit, { limit: formatShillings(limit) }) : undefined}
           error={tried && (amount === null || tooMuch) ? (tooMuch ? t.discount.tooMuch : mode === 'amount' ? t.discount.wrong : t.discount.percentWrong) : undefined}
         />
+        <div className="flex flex-col gap-8">
+          <p className="type-strong text-foreground">{t.discount.reason}</p>
+          <Chips
+            label={t.discount.reason}
+            // Nothing chosen yet matches no option.
+            value={(reason ?? '') as DiscountReason}
+            onChange={setReason}
+            options={DISCOUNT_REASONS.map((value) => ({ value, label: t.discount.reasons[value] }))}
+          />
+          {tried && reasonMissing && <p className="type-small text-problem-text">{t.discount.reasonNeeded}</p>}
+        </div>
+        {reason === 'other' && (
+          <TextField
+            label={t.discount.note}
+            maxLength={200}
+            value={note}
+            onChange={(event) => setNote(event.target.value)}
+            error={tried && noteMissing ? t.discount.noteNeeded : undefined}
+          />
+        )}
         <Sum>
           <SumRow label={t.discount.after} amount={formatShillings(Math.max(0, after))} result />
         </Sum>

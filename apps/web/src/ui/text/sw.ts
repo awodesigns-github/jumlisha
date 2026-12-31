@@ -726,6 +726,12 @@ export const sw: Text = {
     after: 'Jumla baada ya punguzo',
     give: 'Toa punguzo',
     ask: 'Muombe meneja',
+    // Phase 5 fix round. Needs a native speaker's check.
+    reason: 'Sababu',
+    reasons: { regular_customer: 'Mteja wa kawaida', damaged_item: 'Bidhaa imeharibika', bulk: 'Ananunua nyingi', price_match: 'Kulingana na bei ya mwingine', other: 'Nyingine' },
+    reasonNeeded: 'Chagua kwa nini punguzo linatolewa.',
+    note: 'Sababu ni nini?',
+    noteNeeded: 'Andika sababu.',
   },
   approve: {
     title: 'Meneja lazima akubali',
@@ -813,6 +819,11 @@ export const sw: Text = {
     credit: 'Imelipwa na marejesho',
     giveBack: 'Rudisha',
     swapDue: 'Mteja analipa',
+    // Phase 5 fix round. Needs a native speaker's check.
+    whichOne: 'Ipi?',
+    providers: { mpesa: 'M-Pesa', mixx: 'Mixx by Yas', airtel_money: 'Airtel Money', halopesa: 'HaloPesa', other: 'Nyingine' },
+    providerNeeded: 'Chagua mtandao wa pesa ya simu.',
+    discountReason: 'Punguzo linahitaji sababu. Rudi kwenye mauzo uitoe.',
   },
   split: {
     title: 'Gawa malipo',
@@ -1113,6 +1124,8 @@ export const sw: Text = {
       stolen: 'Imeibiwa',
       not_recorded: 'Haikurekodiwa',
       miscounted_before: 'Ilihesabiwa vibaya awali',
+      used_in_shop: 'Imetumika dukani',
+      unknown: 'Haijulikani',
       other: 'Nyingine',
     },
     whyOther: 'Nini kilitokea?',
@@ -1556,6 +1569,7 @@ export const sw: Text = {
     seenTitle: 'Zilizoonekana tayari',
     showSeen: 'Onyesha zilizoonekana',
     hideSeen: 'Ficha zilizoonekana',
+    deviceRemoved: 'Kifaa chake kiliondolewa',
   },
   // Phase 5. Needs a native speaker's check.
   sales: {
@@ -1651,6 +1665,9 @@ export const sw: Text = {
     needsInternet: 'Kupakua kunahitaji intaneti.',
     // Phase 5 fix round. Needs a native speaker's check.
     oneFile: 'Faili moja moja',
+    period: 'Muda gani?',
+    thisMonth: 'Mwezi huu',
+    thisYear: 'Mwaka huu',
     excel: 'Excel',
     files: {
       products: { title: 'Bidhaa na bei', detail: 'Pamoja na aina na makundi' },
