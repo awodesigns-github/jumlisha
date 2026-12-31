@@ -15,6 +15,9 @@ import { OutboxController } from './messages/outbox.controller.js';
 import { MessageSender } from './messages/messages.js';
 import { TrialSalesController } from './trial/trial-sales.controller.js';
 import { SellingController } from './selling/selling.controller.js';
+import { ImportsController } from './stock/imports.controller.js';
+import { OnboardingController } from './stock/onboarding.controller.js';
+import { StockController } from './stock/stock.controller.js';
 
 
 // The trial address has no sign-in. It exists only in tests, and never on a public server.
@@ -23,7 +26,9 @@ const trial = process.env.OFFLINE_TRIAL === '1' ? [TrialSalesController] : [];
 const outbox = settings.outbox ? [OutboxController] : [];
 
 @Module({
-  controllers: [HealthController, AuthController, InvitationsController, PeopleController, CategoriesController, ProductsController, SellingController, ...trial, ...outbox],
+  controllers: [HealthController, AuthController, InvitationsController, PeopleController, CategoriesController,
+    // Before ProductsController, so GET /api/products/export.csv is not read as a product id.
+    ImportsController, ProductsController, SellingController, StockController, OnboardingController, ...trial, ...outbox],
   providers: [
     Database,
     AuthService,

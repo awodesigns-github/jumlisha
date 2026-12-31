@@ -84,6 +84,7 @@ interface VariantFacts {
   cost: number | null;
   tax_category: string | null;
   retired_at: Date | null;
+  status: string;
 }
 
 interface UnitFacts {
@@ -294,7 +295,8 @@ export class SellingController {
         // The same sale arrived at this same moment and is kept; or the number belongs to another sale.
         const again = await this.known(db, sale);
         if (again) return again;
-        const taken = await db.query('select from sale where till_id = $1 and number = $2', [sale.tillId, sale.number]);
+        // Practice sales count on their own (P1, P2 …) and never use up the till's real numbers.
+        const taken = await db.query('select from sale where till_id = $1 and number = $2 and is_practice = $3', [sale.tillId, sale.number, sale.isPractice]);
         // Otherwise the id is another business's, which is never named.
         throw refuse('invalid', taken.rowCount ? 'number_used' : 'id_used', 409);
       }
@@ -348,17 +350,20 @@ export class SellingController {
 
   /** A sale already kept with this id, on this till with this number. */
   private async known(db: pg.PoolClient, sale: SaleIn): Promise<SaleSaved | null> {
-    const { rows } = await db.query<{ till_id: string; number: number; flags: string[] }>('select till_id, number, flags from sale where id = $1', [sale.id]);
+    const { rows } = await db.query<{ till_id: string; number: number; is_practice: boolean; flags: string[] }>(
+      'select till_id, number, is_practice, flags from sale where id = $1',
+      [sale.id],
+    );
     const row = rows[0];
     if (!row) return null;
-    if (row.till_id !== sale.tillId || row.number !== sale.number) throw refuse('invalid', 'id_used', 409);
+    if (row.till_id !== sale.tillId || row.number !== sale.number || row.is_practice !== sale.isPractice) throw refuse('invalid', 'id_used', 409);
     return { saved: sale.id, flagged: row.flags.length > 0 };
   }
 
   /** What each line sells, in this business. The price may differ when it changed while offline. */
   private async checkLines(db: pg.PoolClient, sale: SaleIn, flags: string[]) {
     const { rows: variants } = await db.query<VariantFacts>(
-      `select v.id, p.base_unit, p.is_counted, p.id as product_id, v.price, v.cost, p.tax_category, v.retired_at
+      `select v.id, p.base_unit, p.is_counted, p.id as product_id, v.price, v.cost, p.tax_category, v.retired_at, p.status
        from variant v join product p on p.id = v.product_id where v.id = any($1)`,
       [sale.lines.map((line) => line.variantId)],
     );
@@ -371,6 +376,8 @@ export class SellingController {
     for (const line of sale.lines) {
       const variant = variants.find((one) => one.id === line.variantId);
       if (!variant) throw refuse('invalid', 'unknown_item');
+      // Phase 4: a product waiting for the owner to accept its price is never sold.
+      if (variant.status === 'needs_price') throw refuse('invalid', 'needs_price');
       const unit = line.unitId ? units.find((one) => one.id === line.unitId && one.variant_id === line.variantId) : undefined;
       if (line.unitId && !unit) throw refuse('invalid', 'unknown_item');
       // Something taken away is sold only by a sale made before it was.

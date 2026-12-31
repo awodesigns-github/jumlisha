@@ -23,6 +23,8 @@ const RIGHTS = {
   import_list: ['manager', 'owner'],
   invite_cashier_or_stock_keeper: ['manager', 'owner'],
   invite_anyone: ['owner'],
+  /** Check the shelves (B1). A helper may only while their end date has not passed. */
+  check_shelves: ['onboarding_helper', 'stock_keeper', 'manager', 'owner'],
   /** Make a device a till. */
   set_up_till: ['manager', 'owner'],
   run_business: ['owner'],
