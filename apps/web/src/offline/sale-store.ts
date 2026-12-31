@@ -482,6 +482,34 @@ export async function openTill(name?: string): Promise<Till> {
   return till;
 }
 
+/**
+ * Asks the server whether this device was made a till, for example by the owner or a manager from
+ * the Devices list: GET /api/tills/this-device. Keeps it like openTill() and answers it, or null when
+ * the device is not a till yet or there is no internet. Anyone who may sell can ask.
+ */
+export async function findTill(): Promise<Till | null> {
+  const s = current();
+  await s.ready;
+  if (s.till) return s.till;
+  const answer = await ask('GET', '/tills/this-device', undefined, 8_000);
+  if (!answer.answered || answer.status !== 200) return null;
+  const till = (answer.body as { till?: Till | null } | null)?.till;
+  if (!till) return null;
+  const tills = await ask('GET', '/tills', undefined, 8_000);
+  const count = tills.answered && tills.status === 200 && Array.isArray(tills.body) ? tills.body.length : 1;
+  const change = strict(needDb(s), ['meta']);
+  const saved = done(change);
+  change.objectStore('meta').put(till, 'till');
+  change.objectStore('meta').put(count, 'tillCount');
+  await saved;
+  if (store !== s) return till;
+  s.till = till;
+  s.tillCount = count;
+  s.draft = { ...s.draft, tillId: till.id };
+  emit();
+  return till;
+}
+
 /** Asks the server again how many tills the shop has, for the slip. Quietly does nothing offline. */
 export async function refreshTillCount(): Promise<void> {
   const s = current();

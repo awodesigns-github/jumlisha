@@ -123,40 +123,48 @@ export class SellingController {
   @Post('tills/this-device')
   @HttpCode(200)
   async thisDevice(@Body() body: unknown, @Session() session: Auth, @Address() address: string | null): Promise<Till> {
-    const business = needRight(session, 'sell');
-    if (!business.roles.includes('manager') && !business.roles.includes('owner')) throw fail('not_allowed');
+    const business = needRight(session, 'set_up_till');
     const input = check.object(body);
     if (check.uuid(input.deviceId) !== session.deviceId) throw fail('not_allowed');
     const name = optional(input.name, (value) => check.text(value, 60)) ?? null;
     return this.database.inBusiness(business.id, async (db) => {
-      // Tills of one business are handed out one at a time.
-      await db.query('select pg_advisory_xact_lock(72160, hashtext(current_business()::text))');
       await addDevice(db, session.deviceId);
-      const { rows: devices } = await db.query<{ till_id: string | null }>('select till_id from device where id = $1 for update', [session.deviceId]);
-      let tillId = devices[0]!.till_id;
-      if (!tillId) {
-        const free = await db.query<{ id: string }>(
-          `select t.id from till t where not exists (select from device d where d.till_id = t.id) order by t.number limit 1`,
-        );
-        tillId = free.rows[0]?.id ?? crypto.randomUUID();
-        if (!free.rows[0]) {
-          await db.query(
-            `insert into till (id, business_id, branch_id, number, name)
-             values ($1, current_business(), (select id from branch order by created_at, id limit 1),
-                     (select coalesce(max(number), 0) + 1 from till), $2)`,
-            [tillId, name],
-          );
-        } else if (name) {
-          await db.query('update till set name = coalesce(name, $2) where id = $1', [tillId, name]);
-        }
-        await db.query('update device set till_id = $2, name = coalesce($3, name) where id = $1', [session.deviceId, tillId, name]);
-        await audit(db, { action: 'till_added', personId: session.personId, deviceId: session.deviceId, address, targetId: tillId });
-      }
+      return giveTill(db, session.deviceId, name, session, address);
+    });
+  }
+
+  /**
+   * The till this device is, or null. For anyone who may sell, so a cashier on a device the owner or
+   * a manager made a till from the Devices list can start without them.
+   */
+  @Get('tills/this-device')
+  async myTill(@Session() session: Auth): Promise<{ till: Till | null }> {
+    const business = needRight(session, 'sell');
+    return this.database.inBusiness(business.id, async (db) => {
       const { rows } = await db.query<{ id: string; number: number; name: string | null }>(
-        'select id, number, name from till where id = $1',
-        [tillId],
+        `select t.id, t.number, t.name from device d join till t on t.id = d.till_id
+         where d.id = $1 and d.removed_at is null`,
+        [session.deviceId],
       );
-      return { id: rows[0]!.id, number: rows[0]!.number, name: rows[0]!.name ?? '' };
+      const row = rows[0];
+      return { till: row ? { id: row.id, number: row.number, name: row.name ?? '' } : null };
+    });
+  }
+
+  /**
+   * Makes another device of the business a till, from the Devices list: owner or manager. The device
+   * must have reached the business and not be removed. Answers the till it already is, if any.
+   */
+  @Post('devices/:id/till')
+  @HttpCode(200)
+  async deviceTill(@Param('id') param: string, @Body() body: unknown, @Session() session: Auth, @Address() address: string | null): Promise<Till> {
+    const business = needRight(session, 'set_up_till');
+    const deviceId = check.uuid(param);
+    const name = optional(check.object(body ?? {}).name, (value) => check.text(value, 60)) ?? null;
+    return this.database.inBusiness(business.id, async (db) => {
+      const { rows } = await db.query('select 1 from device where id = $1 and removed_at is null', [deviceId]);
+      if (!rows[0]) throw fail('not_found');
+      return giveTill(db, deviceId, name, session, address);
     });
   }
 
@@ -523,4 +531,35 @@ export class SellingController {
       if (!same.rowCount) throw fail('invalid', 409);
     });
   }
+}
+
+/**
+ * Gives a device of the current business a till: a till no device has (such as till 1 made at
+ * registering), or a new one with the next number. Answers the till it already is. Audited.
+ */
+async function giveTill(db: pg.PoolClient, deviceId: string, name: string | null, session: Auth, address: string | null): Promise<Till> {
+  // Tills of one business are handed out one at a time.
+  await db.query('select pg_advisory_xact_lock(72160, hashtext(current_business()::text))');
+  const { rows: devices } = await db.query<{ till_id: string | null }>('select till_id from device where id = $1 for update', [deviceId]);
+  let tillId = devices[0]!.till_id;
+  if (!tillId) {
+    const free = await db.query<{ id: string }>(
+      `select t.id from till t where not exists (select from device d where d.till_id = t.id) order by t.number limit 1`,
+    );
+    tillId = free.rows[0]?.id ?? crypto.randomUUID();
+    if (!free.rows[0]) {
+      await db.query(
+        `insert into till (id, business_id, branch_id, number, name)
+         values ($1, current_business(), (select id from branch order by created_at, id limit 1),
+                 (select coalesce(max(number), 0) + 1 from till), $2)`,
+        [tillId, name],
+      );
+    } else if (name) {
+      await db.query('update till set name = coalesce(name, $2) where id = $1', [tillId, name]);
+    }
+    await db.query('update device set till_id = $2, name = coalesce($3, name) where id = $1', [deviceId, tillId, name]);
+    await audit(db, { action: 'till_added', personId: session.personId, deviceId: session.deviceId, address, targetId: tillId });
+  }
+  const { rows } = await db.query<{ id: string; number: number; name: string | null }>('select id, number, name from till where id = $1', [tillId]);
+  return { id: rows[0]!.id, number: rows[0]!.number, name: rows[0]!.name ?? '' };
 }

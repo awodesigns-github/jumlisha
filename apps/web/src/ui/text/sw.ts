@@ -883,7 +883,10 @@ export const sw: Text = {
     make: 'Fanya kifaa hiki kuwa kaunta',
     offline: 'Unganisha intaneti mara moja, kisha jaribu tena. Baada ya hapo inauza bila intaneti.',
     notYetTitle: 'Kifaa hiki bado si kaunta',
-    notYetDetail: 'Meneja au mmiliki anakiweka mara moja, akiwa na intaneti. Kisha unaweza kuuza hapa.',
+    // Needs a native speaker's check.
+    notYetDetail: 'Meneja au mmiliki anakifanya kaunta hapa, au kupitia Zaidi, Vifaa kwenye simu yake. Kisha unaweza kuuza hapa.',
+    checkAgain: 'Angalia tena',
+    stillNot: 'Bado. Mwombe meneja au mmiliki akifanye kifaa hiki kuwa kaunta.',
   },
   shift: {
     back: 'Mwanzo wa siku',
@@ -1634,6 +1637,11 @@ export const sw: Text = {
     title: 'Kaunta na vifaa',
     tillName: 'Kaunta {n}',
     noTill: 'Si kaunta',
+    // Needs a native speaker's check.
+    makeTill: 'Fanya kaunta',
+    makeTitle: 'Kufanya {name} kuwa kaunta?',
+    makeIntro: 'Mauzo yake yanapata namba zake za risiti. Mhudumu wa malipo anaweza kuanza kuuza, hata bila intaneti.',
+    made: 'Kaunta {n} imefanywa',
     thisDevice: 'Kifaa hiki',
     seen: 'Kilionekana mwisho {time}',
     lastSale: 'Mauzo ya mwisho kilichotuma {time}',

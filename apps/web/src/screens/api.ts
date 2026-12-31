@@ -17,6 +17,7 @@ import type {
   ApprovalToken,
   StockSummary,
   DeviceRow,
+  Till,
   SaleDetail,
   SalesPage,
   Today,
@@ -218,6 +219,8 @@ export const api = {
   business: () => call<BusinessDetails>('GET', '/business'),
   changeBusiness: (body: BusinessDetails) => call<void>('PUT', '/business', body),
   devices: () => call<DeviceRow[]>('GET', '/devices'),
+  /** Makes another device of the business a till, or answers the till it already is. Owner or manager. */
+  makeTill: (id: string, name?: string) => call<Till>('POST', `/devices/${token(id)}/till`, name ? { name } : {}),
   /** 409 with reason open_shift when its till is not closed: the owner confirms with { confirm: true }. */
   removeDevice: (id: string, confirm = false) => call<void>('DELETE', `/devices/${token(id)}`, confirm ? { confirm: true } : undefined),
   /** Everything as CSV files in one zip, for a plain download link. Owner only; the server records it. */
