@@ -145,6 +145,14 @@ function findPath(query: SaleQuery, w: DayWork): string | null {
   return `/sales/find?${params.toString()}`;
 }
 
+/**
+ * What may go back by each method as the server says it was paid, less its refunds, less this
+ * device's refunds it may not have yet (if one reached it unconfirmed, it counts twice: the safe side).
+ */
+function serverRefundable(sale: SaleForReturn, unconfirmed: Map<PaymentMethod, number>): { method: PaymentMethod; most: number }[] {
+  return sale.payments.map((pay) => ({ method: pay.method, most: Math.max(0, pay.paid - pay.refunded - (unconfirmed.get(pay.method) ?? 0)) }));
+}
+
 function isSaleForReturn(value: unknown): value is SaleForReturn {
   const one = value as Partial<SaleForReturn> | null;
   return Boolean(one && typeof one.id === 'string' && Number.isSafeInteger(one.number) && Array.isArray(one.lines));
@@ -170,7 +178,7 @@ export async function findSales(query: SaleQuery): Promise<FoundSales> {
   const read = w.db.transaction(['return', 'confirmed']);
   const fromDevice = await Promise.all(
     here.map(async (kept): Promise<SaleToReturn> => {
-      const { all, unconfirmed, refunded } = await returnedHere(read, kept.id);
+      const { all, unconfirmed, refunded, refundedUnconfirmed } = await returnedHere(read, kept.id);
       const server = serverOf.get(kept.id);
       const lines = kept.sale.lines.map((line): ReturnableLine => {
         const serverLine = server?.lines.find((one) => one.id === line.id);
@@ -185,7 +193,13 @@ export async function findSales(query: SaleQuery): Promise<FoundSales> {
       const paid = new Map<PaymentMethod, number>();
       for (const one of kept.sale.payments) paid.set(one.method, (paid.get(one.method) ?? 0) + one.amount);
       if (paid.has('cash')) paid.set('cash', paid.get('cash')! - kept.sale.change);
-      const refundable = [...paid].map(([method, amount]) => ({ method, most: Math.max(0, amount - (refunded.get(method) ?? 0)) }));
+      // When the server answered, it also knows refunds of this sale made on other devices.
+      const there = server && Array.isArray(server.payments) ? serverRefundable(server, refundedUnconfirmed) : null;
+      const refundable = [...paid].map(([method, amount]) => {
+        const here = Math.max(0, amount - (refunded.get(method) ?? 0));
+        const most = there ? Math.min(here, there.find((one) => one.method === method)?.most ?? 0) : here;
+        return { method, most };
+      });
       return {
         id: kept.id, tillNumber: w.till!.number, number: kept.sale.number, deviceTime: kept.sale.deviceTime, total: kept.sale.total, lines,
         onDevice: true, checkedOnline, refundable,
@@ -198,16 +212,21 @@ export async function findSales(query: SaleQuery): Promise<FoundSales> {
       .filter((one) => !mine.has(one.id))
       .map(async (one): Promise<SaleToReturn> => {
         // A sale of another device may have come back here already, offline.
-        const { unconfirmed } = await returnedHere(read, one.id);
+        const { unconfirmed, refundedUnconfirmed } = await returnedHere(read, one.id);
         const lines = one.lines.map((line): ReturnableLine => {
           const returned = Math.min(line.quantity, line.returned + (unconfirmed.get(line.id) ?? 0));
           return {
-            id: line.id, nameAtSale: line.nameAtSale, variantId: null, unitId: null, quantity: line.quantity, total: line.total, measure: 'piece',
+            id: line.id, nameAtSale: line.nameAtSale, variantId: null, unitId: null, quantity: line.quantity, total: line.total,
+            // Grams or millilitres are not told apart here: grams, as on the sale's slip.
+            measure: line.pricedPer === 1000 ? 'gram' : 'piece',
             returned, left: line.quantity - returned,
           };
         });
-        // SaleForReturn does not say how it was paid: the server checks the refunds' methods.
-        return { id: one.id, tillNumber: one.tillNumber, number: one.number, deviceTime: one.deviceTime, total: one.total, lines, onDevice: false, checkedOnline, refundable: null };
+        const refundable = Array.isArray(one.payments) ? serverRefundable(one, refundedUnconfirmed) : null;
+        return {
+          id: one.id, tillNumber: one.tillNumber, number: one.number, deviceTime: one.deviceTime, total: one.total, lines, onDevice: false, checkedOnline,
+          refundable,
+        };
       }),
   );
   const sales = [...fromDevice, ...fromServer].sort((a, b) => b.deviceTime.localeCompare(a.deviceTime)).slice(0, MOST);

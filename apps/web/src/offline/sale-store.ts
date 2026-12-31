@@ -29,7 +29,7 @@
  * session's person. Another person's entries wait until they sign in on this device again.
  */
 import {
-  can, type Approval, type ApprovalAction, type ApprovalToken, type CountLine, type CountResult, type Me, type PaymentMethod, type Product,
+  can, type DiscountReason, type MobileMoneyProvider, type Approval, type ApprovalAction, type ApprovalToken, type CountLine, type CountResult, type Me, type PaymentMethod, type Product,
   type ReferenceUse, type ReturnNew, type ReturnSaved, type Role, type Sale, type SaleSaved, type ShelfCheckSaved, type ShiftClose,
   type ShiftCount, type ShiftCounted, type ShiftOpened, type Till, type Variant,
 } from '@jumlisha/shared';
@@ -42,7 +42,7 @@ import { copyPulledFrom, onCopyPulled, productOnDevice, productsOnDevice, refres
 import { type RefundInput, type ReturnDraft, returnOf, refundsOf, returnTotalOf, withoutRefundApproval } from './return-math';
 import {
   type Draft, type DraftPayment, type ItemToAdd, type PaymentProblem, type Totals,
-  addItem as addItemTo, approvalAmountOf, approvalsNeeded as needsOf, approvalTargetOf, baseQuantity, emptyDraft, normalReference, parkedOf, paymentProblem,
+  addItem as addItemTo, approvalAmountOf, discountReasonProblem, setDiscountReason as setDiscountReasonOf, approvalsNeeded as needsOf, approvalTargetOf, baseQuantity, emptyDraft, normalReference, parkedOf, paymentProblem,
   removeLine as removeLineFrom, removePayment as removePaymentFrom, saleOf, setLineDiscount as setLineDiscountOf,
   setQuantity as setQuantityOf, setSaleDiscount as setSaleDiscountOf, totalsOf, withApproval, withPayment,
 } from './sale-math';
@@ -326,6 +326,8 @@ export class SaleStoreError extends Error {
       | 'counted'
       /** Something of this sale came back on this device meanwhile: find the sale again. */
       | 'changed'
+      /** A discount needs its reason (and a note with 'other'): setDiscountReason. */
+      | 'discount_reason'
       /** Closing needs the count saved first. */
       | 'not_counted'
       /** A difference between counted and expected needs an explanation. */
@@ -567,6 +569,19 @@ export function setSaleDiscount(discount: number): Draft {
   return change(setSaleDiscountOf(current().draft, discount));
 }
 
+/**
+ * Why there is a discount, from DISCOUNT_REASONS, with a note (needed with 'other', at most 200
+ * characters). Needed whenever any discount is given before the sale can finish. Approvals stay.
+ */
+export function setDiscountReason(reason: DiscountReason | null, note: string | null = null): Draft {
+  return change(setDiscountReasonOf(current().draft, reason, note));
+}
+
+/** What the open sale still needs about its discount: 'reason_needed', 'note_needed', or null. */
+export function discountReasonNeeded(): 'reason_needed' | 'note_needed' | null {
+  return discountReasonProblem(current().draft);
+}
+
 export type PaymentResult =
   | { ok: true; payment: DraftPayment; draft: Draft }
   | { ok: false; problem: PaymentProblem };
@@ -593,18 +608,21 @@ export async function checkReference(reference: string): Promise<{ usedBy: Refer
 }
 
 /**
- * Adds a payment. Cash may be more than what is left; the rest is change. Mobile money, card and
+ * Adds a payment. Cash may be more than what is left; the rest is change. Mobile money needs its
+ * network (`provider`, MOBILE_MONEY_PROVIDERS; ignored for other methods). Mobile money, card and
  * bank need a reference, which is checked with checkReference: when `payment.usedBefore` is set, a
  * manager must approve 'reference_used_before' before the sale can finish.
  */
-export async function addPayment(method: PaymentMethod, amount: number, reference: string | null = null): Promise<PaymentResult> {
+export async function addPayment(
+  method: PaymentMethod, amount: number, reference: string | null = null, provider: MobileMoneyProvider | null = null,
+): Promise<PaymentResult> {
   const s = current();
-  const problem = paymentProblem(s.draft, method, amount, reference);
+  const problem = paymentProblem(s.draft, method, amount, reference, provider);
   if (problem) return { ok: false, problem };
   const ref = method === 'cash' ? null : normalReference(reference!);
   const checked = ref && !s.draft.isPractice ? await checkReference(ref) : null;
   // The open sale may have changed while the server was asked.
-  const again = paymentProblem(s.draft, method, amount, reference);
+  const again = paymentProblem(s.draft, method, amount, reference, provider);
   if (again) return { ok: false, problem: again };
   const payment: DraftPayment = {
     id: crypto.randomUUID(),
@@ -613,6 +631,7 @@ export async function addPayment(method: PaymentMethod, amount: number, referenc
     reference: ref,
     usedBefore: checked?.usedBy ?? null,
     checkedOnline: checked?.checkedOnline ?? false,
+    provider: method === 'mobile_money' ? provider : null,
   };
   return { ok: true, payment, draft: change(withPayment(s.draft, payment)) };
 }
@@ -720,6 +739,7 @@ export async function finishSale(): Promise<Finished> {
   if (draft.lines.length === 0) throw new SaleStoreError('empty');
   if (!totalsOf(draft).isPaid) throw new SaleStoreError('not_paid');
   if (needsOf(draft, s.roles, s.discountLimitPercent).length) throw new SaleStoreError('approval_needed');
+  if (discountReasonProblem(draft)) throw new SaleStoreError('discount_reason');
   const till = s.till;
   const shiftId = s.shift.id;
   const fixed: Draft = { ...draft, tillId: till.id };
@@ -785,20 +805,26 @@ function containsOf(businessId: string, variantId: string, unitId: string | null
  */
 export async function returnedHere(
   read: IDBTransaction, saleId: string,
-): Promise<{ all: Map<string, number>; unconfirmed: Map<string, number>; refunded: Map<PaymentMethod, number> }> {
+): Promise<{
+  all: Map<string, number>; unconfirmed: Map<string, number>; refunded: Map<PaymentMethod, number>; refundedUnconfirmed: Map<PaymentMethod, number>;
+}> {
   const kept = await result(read.objectStore('return').index('sale').getAll(saleId) as IDBRequest<KeptReturn[]>);
   const confirmed = await Promise.all(kept.map((one) => result(read.objectStore('confirmed').getKey(one.id))));
   const all = new Map<string, number>();
   const unconfirmed = new Map<string, number>();
   const refunded = new Map<PaymentMethod, number>();
+  const refundedUnconfirmed = new Map<PaymentMethod, number>();
   kept.forEach((one, i) => {
-    for (const refund of one.ret.refunds) refunded.set(refund.method, (refunded.get(refund.method) ?? 0) + refund.amount);
+    for (const refund of one.ret.refunds) {
+      refunded.set(refund.method, (refunded.get(refund.method) ?? 0) + refund.amount);
+      if (confirmed[i] === undefined) refundedUnconfirmed.set(refund.method, (refundedUnconfirmed.get(refund.method) ?? 0) + refund.amount);
+    }
     for (const line of one.ret.lines) {
       all.set(line.saleLineId, (all.get(line.saleLineId) ?? 0) + line.quantity);
       if (confirmed[i] === undefined) unconfirmed.set(line.saleLineId, (unconfirmed.get(line.saleLineId) ?? 0) + line.quantity);
     }
   });
-  return { all, unconfirmed, refunded };
+  return { all, unconfirmed, refunded, refundedUnconfirmed };
 }
 
 /**
@@ -928,6 +954,7 @@ export async function finishSwap(options: { refunds?: RefundInput[] } = {}): Pro
   const totals = totalsOf(draft);
   if (!totals.isPaid) throw new SaleStoreError('not_paid');
   if (needsOf(draft, s.roles, s.discountLimitPercent).length) throw new SaleStoreError('approval_needed');
+  if (discountReasonProblem(draft, totals)) throw new SaleStoreError('discount_reason');
   const refunds = refundsOf(options.refunds, totals.moneyOut, normalReference, ret.sale);
   const fixed: Draft = { ...draft, tillId: till.id, isPractice: false };
   s.finished.add(draft.id);
@@ -1024,6 +1051,8 @@ export async function resumeParked(parkedId: string): Promise<Draft> {
     // New line ids: a line id belongs to one sale.
     lines: kept.draft.lines.map((line) => ({ ...line, id: crypto.randomUUID() })),
     saleDiscount: kept.draft.saleDiscount,
+    discountReason: kept.draft.discountReason ?? null,
+    discountNote: kept.draft.discountNote ?? null,
     parkedSaleId: kept.id,
   };
   await s.writing;

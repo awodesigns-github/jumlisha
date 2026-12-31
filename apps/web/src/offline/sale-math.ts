@@ -12,6 +12,7 @@
  *   worth beyond the total goes back to the customer as money out, which needs 'refund' approved.
  */
 import {
+  DISCOUNT_REASONS, MOBILE_MONEY_PROVIDERS, type DiscountReason, type MobileMoneyProvider,
   type Approval, type ApprovalAction, type ParkedSale, type Payment, type PaymentMethod, type Product, type Role, type Sale,
   type SaleLine, type Variant, lineTotal, percentOf, pricedPer, shareDiscount,
 } from '@jumlisha/shared';
@@ -46,6 +47,8 @@ export interface DraftPayment extends Payment {
   usedBefore: { tillNumber: number; saleNumber: number } | null;
   /** The server answered the check. False means only this device was asked. */
   checkedOnline: boolean;
+  /** Mobile money only: the network (Figma 4.2). Null for other methods. */
+  provider?: MobileMoneyProvider | null;
 }
 
 /** The open sale. Kept on the device as it changes, so a closed app brings it back. */
@@ -61,6 +64,10 @@ export interface Draft {
   lines: DraftLine[];
   /** Before it is shared over the lines. */
   saleDiscount: number;
+  /** Why there is a discount: needed whenever any is given (line or sale). Left out by older drafts. */
+  discountReason?: DiscountReason | null;
+  /** Needed with 'other', at most 200 characters. */
+  discountNote?: string | null;
   payments: DraftPayment[];
   approvals: Approval[];
   /** The parked sale it came from, if any. */
@@ -117,6 +124,8 @@ export function emptyDraft(at: { businessId: string; personId: string; tillId: s
     isPractice,
     lines: [],
     saleDiscount: 0,
+    discountReason: null,
+    discountNote: null,
     payments: [],
     approvals: [],
     parkedSaleId: null,
@@ -317,20 +326,46 @@ export function setSaleDiscount(draft: Draft, discount: number): Draft {
   return next;
 }
 
+/**
+ * Why the sale has a discount, and a note (needed with 'other'). Does not touch approvals: the
+ * discount's amount is what an approval is bound to. Throws RangeError for a reason not in
+ * DISCOUNT_REASONS or a note over 200 characters.
+ */
+export function setDiscountReason(draft: Draft, reason: DiscountReason | null, note: string | null = null): Draft {
+  if (reason !== null && !DISCOUNT_REASONS.includes(reason)) throw new RangeError('No such discount reason');
+  const text = note?.trim() || null;
+  if (text && text.length > 200) throw new RangeError('The note is longer than 200 characters');
+  return { ...draft, discountReason: reason, discountNote: text };
+}
+
+/** 'reason_needed' when a discount is given without a reason, 'note_needed' for 'other' without a note. */
+export function discountReasonProblem(draft: Draft, totals = totalsOf(draft)): 'reason_needed' | 'note_needed' | null {
+  if (totals.discount === 0) return null;
+  if (!draft.discountReason) return 'reason_needed';
+  if (draft.discountReason === 'other' && !draft.discountNote) return 'note_needed';
+  return null;
+}
+
 /** Upper case without spaces, as the server keeps it, so "qk12 ab34" and "QK12AB34" are one reference. */
 export function normalReference(value: string): string | null {
   const normal = value.replace(/\s+/g, '').toUpperCase();
   return normal !== '' && normal.length <= 60 && /^[A-Z0-9._\-/#]+$/.test(normal) ? normal : null;
 }
 
-export type PaymentProblem = 'amount' | 'reference_needed' | 'reference_invalid' | 'more_than_left' | 'already_paid' | 'too_many';
+export type PaymentProblem =
+  | 'amount' | 'reference_needed' | 'reference_invalid' | 'more_than_left' | 'already_paid' | 'too_many'
+  /** Mobile money needs its network (MOBILE_MONEY_PROVIDERS). */
+  | 'provider_needed';
 
 /**
  * Checks a payment before it is added. Cash may be more than what is left (the rest is change);
  * mobile money, card and bank may not, and need a reference.
  */
-export function paymentProblem(draft: Draft, method: PaymentMethod, amount: number, reference: string | null): PaymentProblem | null {
+export function paymentProblem(
+  draft: Draft, method: PaymentMethod, amount: number, reference: string | null, provider: MobileMoneyProvider | null = null,
+): PaymentProblem | null {
   if (!Number.isSafeInteger(amount) || amount < 1) return 'amount';
+  if (method === 'mobile_money' && !(provider && MOBILE_MONEY_PROVIDERS.includes(provider))) return 'provider_needed';
   if (draft.payments.length >= 10) return 'too_many';
   const totals = totalsOf(draft);
   if (totals.left === 0) return 'already_paid';
@@ -399,7 +434,12 @@ export function saleOf(draft: Draft, shiftId: string, number: number, deviceTime
     lines: linesOf(draft, totals),
     saleDiscount: draft.saleDiscount,
     total: totals.total,
-    payments: draft.payments.map(({ id, method, amount, reference }) => ({ id, method, amount, reference })),
+    // The reason only with a discount: the server refuses one without.
+    discountReason: totals.discount > 0 ? (draft.discountReason ?? null) : null,
+    discountNote: totals.discount > 0 && draft.discountReason ? (draft.discountNote ?? null) : null,
+    payments: draft.payments.map(({ id, method, amount, reference, provider }) => ({
+      id, method, amount, reference, provider: method === 'mobile_money' ? (provider ?? null) : null,
+    })),
     change: totals.change,
     // Only approvals that still hold for their amount are sent.
     approvals: heldApprovals(draft, totals).map(({ id, action, amount, approvedBy, method, token }) => ({ id, action, amount, approvedBy, method, token })),
