@@ -11,6 +11,10 @@
  * - parked: parked sales of this device.
  * - count, countLine: counts made on this device and their lines (count-store.ts).
  * - shelfCheck: shelf checks made on this device, with the server's answer once sent (shelf-store.ts).
+ * - return: returns made on this device (phase 5, D3). Only ever added.
+ * - cash: cash put in or taken out of the till (day-store.ts). Only ever added.
+ * - shiftCount, shiftClose: the count of a shift by note and its close (day-store.ts), one each per
+ *   shift. The count gets the server's ShiftCounted once it answers; nothing else of it changes.
  *
  * Practice sales count on their own (phase 4, decision 6): P1, P2 … on each till, from the
  * `practice` index, and never use a number of the real counter (`real` index). Version 1 kept one
@@ -18,22 +22,26 @@
  *
  * Finishing a sale writes the sale, its stock movements, one waiting entry and the end of the
  * draft in ONE transaction with strict durability, before anything else happens. Sending comes after.
+ * A return does the same with its own movements. A swap writes the return, the new sale, both their
+ * movements and two waiting entries, the return first, in one such transaction.
  *
  * Only the person who made an entry sends it, because the server records the sale under the
  * session's person. Another person's entries wait until they sign in on this device again.
  */
 import {
   can, type Approval, type ApprovalAction, type ApprovalToken, type CountLine, type CountResult, type Me, type PaymentMethod, type Product,
-  type ReferenceUse, type Role, type Sale, type SaleSaved, type ShelfCheckSaved, type ShiftOpened, type Till, type Variant,
+  type ReferenceUse, type ReturnNew, type ReturnSaved, type Role, type Sale, type SaleSaved, type ShelfCheckSaved, type ShiftClose,
+  type ShiftCount, type ShiftCounted, type ShiftOpened, type Till, type Variant,
 } from '@jumlisha/shared';
 import { useSyncExternalStore } from 'react';
 import { deviceId } from '../screens/api';
 import { done, openDatabase, result, strict } from './idb';
 import { checkApproverOffline, rememberApprover } from './offline-sign-in';
-import { copyPulledFrom, onCopyPulled, productOnDevice, refreshProductCopy } from './products-copy';
+import { copyPulledFrom, onCopyPulled, productOnDevice, productsOnDevice, refreshProductCopy } from './products-copy';
+import { type RefundInput, type ReturnDraft, returnOf, refundsOf, returnTotalOf, withoutRefundApproval } from './return-math';
 import {
   type Draft, type DraftPayment, type ItemToAdd, type PaymentProblem, type Totals,
-  addItem as addItemTo, approvalsNeeded as needsOf, baseQuantity, emptyDraft, normalReference, parkedOf, paymentProblem,
+  addItem as addItemTo, approvalsNeeded as needsOf, approvalTargetOf, baseQuantity, emptyDraft, normalReference, parkedOf, paymentProblem,
   removeLine as removeLineFrom, removePayment as removePaymentFrom, saleOf, setLineDiscount as setLineDiscountOf,
   setQuantity as setQuantityOf, setSaleDiscount as setSaleDiscountOf, totalsOf, withApproval, withPayment,
 } from './sale-math';
@@ -42,15 +50,17 @@ import { askLastingStorage } from './storage';
 import { chooseStockCopy, levelOnDevice, onStockPulled, refreshStock, stockPulledFrom } from './stock-copy';
 
 export type { Draft, DraftLine, DraftPayment, ItemToAdd, PaymentProblem, Totals } from './sale-math';
+export type { RefundInput, ReturnDraft } from './return-math';
 export { percentOf } from '@jumlisha/shared';
 
 // ---- What is kept ----
 
-interface KeptShift extends ShiftOpened {
+export interface KeptShift extends ShiftOpened {
   personId: string;
 }
 
-interface KeptSale {
+/** A sale as the device keeps it. For day-store.ts. */
+export interface KeptSale {
   id: string;
   sale: Sale;
   personId: string;
@@ -64,6 +74,7 @@ interface KeptSale {
 
 interface Movement {
   id: string;
+  /** The sale, or the return, it belongs to. */
   saleId: string;
   variantId: string;
   /** Base units, below zero for a sale. */
@@ -71,7 +82,39 @@ interface Movement {
   deviceTime: string;
 }
 
-export type WaitingKind = 'shift' | 'sale' | 'parked' | 'count' | 'countLines' | 'shelfCheck';
+export type WaitingKind = 'shift' | 'sale' | 'parked' | 'count' | 'countLines' | 'shelfCheck' | 'return' | 'cash' | 'shiftCount' | 'shiftClose';
+
+/** A return as the device keeps it. */
+export interface KeptReturn {
+  id: string;
+  ret: ReturnNew;
+  personId: string;
+  /** The return as it was made, for its slip: the sale it came from, names and measures. */
+  draft: ReturnDraft;
+}
+
+/** The count of a shift as the device keeps it (day-store.ts). Keyed by the shift. */
+export interface KeptShiftCount {
+  shiftId: string;
+  personId: string;
+  count: ShiftCount;
+  /** The server's answer once the count was sent; its numbers win. */
+  server: ShiftCounted | null;
+  /** The server refused the count; it is with what was set aside. */
+  refused: string | null;
+}
+
+/** The body of a shiftCount entry: POST /api/shifts/:shiftId/count. */
+export interface ShiftCountBody {
+  shiftId: string;
+  count: ShiftCount;
+}
+
+/** The body of a shiftClose entry: POST /api/shifts/:shiftId/close. */
+export interface ShiftCloseBody {
+  shiftId: string;
+  close: ShiftClose;
+}
 
 /** One entry of the waiting list. For count-store.ts and shelf-store.ts in this folder. */
 export interface Waiting {
@@ -126,6 +169,8 @@ interface Store {
   till: Till | null;
   tillCount: number;
   shift: KeptShift | null;
+  /** The shift's count is saved: nothing more is sold, returned or moved in it. */
+  shiftCounted: boolean;
   draft: Draft;
   /** Variant id to base units of this device's sales (and accepted counts) the products copy does not count yet. */
   pending: Map<string, number>;
@@ -146,7 +191,10 @@ export interface SaleSnapshot {
   till: Till | null;
   /** Show the till on slips. */
   tillCount: number;
+  /** The open shift of the signed-in person on this till; null before one is opened and after it is closed. */
   shift: KeptShift | null;
+  /** The open shift was counted: it can only be closed now (day-store.ts closeShift). */
+  shiftCounted: boolean;
   draft: Draft | null;
   /** Null when a discount is more than what it is on (cannot happen through the functions here). */
   totals: Totals | null;
@@ -161,7 +209,7 @@ export interface SaleSnapshot {
 
 let store: Store | null = null;
 const EMPTY: SaleSnapshot = {
-  businessId: null, ready: false, till: null, tillCount: 0, shift: null, draft: null, totals: null, needs: [], waiting: 0, aside: 0, parked: [],
+  businessId: null, ready: false, till: null, tillCount: 0, shift: null, shiftCounted: false, draft: null, totals: null, needs: [], waiting: 0, aside: 0, parked: [],
 };
 let snapshot: SaleSnapshot = EMPTY;
 let readyFlag = false;
@@ -181,7 +229,7 @@ function emit(): void {
       totals = null;
     }
     snapshot = {
-      businessId: s.businessId, ready: readyFlag, till: s.till, tillCount: s.tillCount, shift: s.shift, draft: s.draft, totals, needs,
+      businessId: s.businessId, ready: readyFlag, till: s.till, tillCount: s.tillCount, shift: s.shift, shiftCounted: s.shiftCounted, draft: s.draft, totals, needs,
       waiting: s.waiting, aside: s.aside, parked: s.parked,
     };
   }
@@ -206,7 +254,7 @@ function knownBusinesses(): string[] {
 function openSales(businessId: string): Promise<IDBDatabase> {
   const known = knownBusinesses();
   if (!known.includes(businessId)) localStorage.setItem(BUSINESSES, JSON.stringify([...known, businessId]));
-  return openDatabase(`sales-${businessId}`, 2, (db, from, change) => {
+  return openDatabase(`sales-${businessId}`, 3, (db, from, change) => {
     if (from < 1) {
       db.createObjectStore('meta');
       db.createObjectStore('shift', { keyPath: 'id' }).createIndex('person', 'personId');
@@ -240,6 +288,16 @@ function openSales(businessId: string): Promise<IDBDatabase> {
       lines.createIndex('countVariant', ['countId', 'variantId'], { unique: true });
       db.createObjectStore('shelfCheck', { keyPath: 'id' }).createIndex('category', 'check.categoryId');
     }
+    if (from < 3) {
+      // Phase 5: returns, cash in and out, and closing a shift. Sales by shift, for the expected cash.
+      change.objectStore('sale').createIndex('shift', 'sale.shiftId');
+      const returns = db.createObjectStore('return', { keyPath: 'id' });
+      returns.createIndex('sale', 'ret.originalSaleId');
+      returns.createIndex('shift', 'ret.shiftId');
+      db.createObjectStore('cash', { keyPath: 'id' }).createIndex('shift', 'shiftId');
+      db.createObjectStore('shiftCount', { keyPath: 'shiftId' });
+      db.createObjectStore('shiftClose', { keyPath: 'shiftId' });
+    }
   });
 }
 
@@ -261,6 +319,16 @@ export class SaleStoreError extends Error {
       | 'empty'
       | 'not_paid'
       | 'approval_needed'
+      /** Phase 5. 'not_allowed' also: this person may not start a return. */
+      | 'swap'
+      /** The shift was counted: close it, then open a new one. */
+      | 'counted'
+      /** Something of this sale came back on this device meanwhile: find the sale again. */
+      | 'changed'
+      /** Closing needs the count saved first. */
+      | 'not_counted'
+      /** A difference between counted and expected needs an explanation. */
+      | 'explanation_needed'
       | 'server',
   ) {
     super(code);
@@ -290,7 +358,7 @@ async function readDevice(s: Store): Promise<void> {
     return;
   }
   const db = s.db;
-  const change = db.transaction(['meta', 'shift', 'draft', 'waiting', 'aside', 'parked', 'sale']);
+  const change = db.transaction(['meta', 'shift', 'draft', 'waiting', 'aside', 'parked', 'sale', 'shiftCount', 'shiftClose']);
   const [till, tillCount, shifts, draft, waiting, aside, parked] = await Promise.all([
     result(change.objectStore('meta').get('till') as IDBRequest<Till | undefined>),
     result(change.objectStore('meta').get('tillCount') as IDBRequest<number | undefined>),
@@ -302,10 +370,15 @@ async function readDevice(s: Store): Promise<void> {
   ]);
   // A draft whose sale was finished (a write raced the finish) is not brought back.
   const finished = draft ? await result(change.objectStore('sale').getKey(draft.id)) : undefined;
+  const last = (till && shifts.filter((one) => one.tillId === till.id).sort((a, b) => a.deviceTime.localeCompare(b.deviceTime)).pop()) || null;
+  const [counted, closed] = last
+    ? await Promise.all([result(change.objectStore('shiftCount').getKey(last.id)), result(change.objectStore('shiftClose').getKey(last.id))])
+    : [undefined, undefined];
   if (store !== s) return;
   s.till = till ?? null;
   s.tillCount = tillCount ?? (till ? 1 : 0);
-  s.shift = (till && shifts.filter((one) => one.tillId === till.id).sort((a, b) => a.deviceTime.localeCompare(b.deviceTime)).pop()) || null;
+  s.shift = closed === undefined ? last : null;
+  s.shiftCounted = s.shift !== null && counted !== undefined;
   if (draft && finished === undefined && draft.businessId === s.businessId) s.draft = draft;
   else if (s.till) s.draft = { ...s.draft, tillId: s.till.id };
   s.waiting = waiting;
@@ -346,6 +419,7 @@ export function chooseSaleStore(me: Me | null): void {
       till: null,
       tillCount: 0,
       shift: null,
+      shiftCounted: false,
       draft: emptyDraft({ businessId, personId, tillId: '' }),
       pending: new Map(),
       pendingStock: new Map(),
@@ -425,6 +499,8 @@ export async function openShift(openingCash: number): Promise<ShiftOpened> {
   const s = current();
   await s.ready;
   if (!s.till) throw new SaleStoreError('no_till');
+  // A counted shift is closed first, so it never stays half closed.
+  if (s.shiftCounted) throw new SaleStoreError('counted');
   if (!Number.isSafeInteger(openingCash) || openingCash < 0) throw new RangeError('Opening cash must be a whole number');
   const shift: ShiftOpened = { id: crypto.randomUUID(), tillId: s.till.id, openingCash, deviceTime: new Date().toISOString() };
   const kept: KeptShift = { ...shift, personId: s.personId };
@@ -435,6 +511,7 @@ export async function openShift(openingCash: number): Promise<ShiftOpened> {
   await saved;
   if (store === s) {
     s.shift = kept;
+    s.shiftCounted = false;
     s.waiting++;
     emit();
   }
@@ -559,24 +636,23 @@ export type ApprovalResult =
   | { ok: false; why: 'wrong_sign_in' | 'paused' | 'not_allowed' | 'locked' | 'expired' | 'unknown_offline' };
 
 /**
- * A manager or owner signs for one action on the open sale. Online through POST /api/approvals.
- * Only when our server gives no answer at all (no network, or no answer in 10 seconds) is the
- * password checked on the device, against the sealed DeviceKey of a manager who signed in or
- * approved here before; the approval is then signed with that key for the server to check.
+ * A manager or owner signs for one action on one thing: a sale, a return or a shift (`targetId`).
+ * Online through POST /api/approvals (its `saleId` carries the target). Only when our server gives
+ * no answer at all (no network, or no answer in 10 seconds) is the password checked on the device,
+ * against the sealed DeviceKey of a manager who signed in or approved here before; the approval is
+ * then signed with that key for the server to check. A manager may not approve what they started
+ * themselves; an owner may, and the server flags it. A cashier approves nothing.
  * A refusal is final. A server error throws SaleStoreError('server'), and nothing is checked offline.
- * It never changes who is signed in.
+ * It never changes who is signed in. For sale-store.ts and day-store.ts.
  */
-export async function askApproval(action: ApprovalAction, login: string, password: string): Promise<ApprovalResult> {
+export async function signApproval(action: ApprovalAction, targetId: string, login: string, password: string): Promise<ApprovalResult> {
   const s = current();
-  const saleId = s.draft.id;
-  const answer = await ask('POST', '/approvals', { action, saleId, login, password }, 10_000);
+  const answer = await ask('POST', '/approvals', { action, saleId: targetId, login, password }, 10_000);
   if (answer.answered) {
     if (answer.status === 200) {
       const token = answer.body as ApprovalToken;
       if (token.deviceKey) void rememberApprover(token.deviceKey, login, s.businessId, password);
-      const approval: Approval = { id: token.approvalId, action, approvedBy: token.approvedBy, method: 'online', token: token.token };
-      if (store === s && s.draft.id === saleId) change(withApproval(s.draft, approval));
-      return { ok: true, approval, method: 'online' };
+      return { ok: true, approval: { id: token.approvalId, action, approvedBy: token.approvedBy, method: 'online', token: token.token }, method: 'online' };
     }
     const code = (answer.body as { code?: string }).code;
     if (code === 'paused') return { ok: false, why: 'paused' };
@@ -591,10 +667,20 @@ export async function askApproval(action: ApprovalAction, login: string, passwor
   }
   if (checked.personId === s.personId && !checked.isOwner) return { ok: false, why: 'not_allowed' };
   const id = crypto.randomUUID();
-  const token = await checked.sign(`${id}|${saleId}|${action}|${checked.personId}|${deviceId()}`);
-  const approval: Approval = { id, action, approvedBy: checked.personId, method: 'offline', token };
-  if (store === s && s.draft.id === saleId) change(withApproval(s.draft, approval));
-  return { ok: true, approval, method: 'offline' };
+  const token = await checked.sign(`${id}|${targetId}|${action}|${checked.personId}|${deviceId()}`);
+  return { ok: true, approval: { id, action, approvedBy: checked.personId, method: 'offline', token }, method: 'offline' };
+}
+
+/**
+ * A manager or owner signs for one action on the open sale, as signApproval. On a swap, 'refund' is
+ * signed for its return and kept there. The approval is added to the open sale if it is still open.
+ */
+export async function askApproval(action: ApprovalAction, login: string, password: string): Promise<ApprovalResult> {
+  const s = current();
+  const saleId = s.draft.id;
+  const answer = await signApproval(action, approvalTargetOf(s.draft, action), login, password);
+  if (answer.ok && store === s && s.draft.id === saleId) change(withApproval(s.draft, answer.approval));
+  return answer;
 }
 
 // ---- Finishing ----
@@ -604,6 +690,8 @@ export interface Finished {
   /** For the slip: business name comes from Me, the rest is here. */
   till: Till;
   tillCount: number;
+  /** Set when the sale was a swap: its return, saved with it. For swapSlipOf. */
+  swap?: { ret: ReturnNew; draft: ReturnDraft };
 }
 
 /**
@@ -615,9 +703,11 @@ export interface Finished {
 export async function finishSale(): Promise<Finished> {
   const s = current();
   await s.ready;
+  if (s.draft.swap) return finishSwap();
   const draft = s.draft;
   if (!s.till) throw new SaleStoreError('no_till');
   if (!s.shift) throw new SaleStoreError('no_shift');
+  if (s.shiftCounted) throw new SaleStoreError('counted');
   if (draft.lines.length === 0) throw new SaleStoreError('empty');
   if (!totalsOf(draft).isPaid) throw new SaleStoreError('not_paid');
   if (needsOf(draft, s.roles, s.discountLimitPercent).length) throw new SaleStoreError('approval_needed');
@@ -668,6 +758,203 @@ export async function finishSale(): Promise<Finished> {
   return { sale, till, tillCount: s.tillCount };
 }
 
+// ---- Returns and swaps ----
+
+/** Base units in one of what a sale line sold, from the products copy. Undefined when it is not known. */
+function containsOf(businessId: string, variantId: string, unitId: string | null, measure: string): number | undefined {
+  if (unitId === null || measure !== 'piece') return 1;
+  for (const product of productsOnDevice(businessId) ?? []) {
+    const variant = product.variants.find((one) => one.id === variantId);
+    if (variant) return variant.units.find((one) => one.id === unitId)?.contains;
+  }
+  return undefined;
+}
+
+/** Of each line of a sale, how much came back in the returns kept on this device. Inside `read`. */
+export async function returnedHere(read: IDBTransaction, saleId: string): Promise<{ all: Map<string, number>; unconfirmed: Map<string, number> }> {
+  const kept = await result(read.objectStore('return').index('sale').getAll(saleId) as IDBRequest<KeptReturn[]>);
+  const confirmed = await Promise.all(kept.map((one) => result(read.objectStore('confirmed').getKey(one.id))));
+  const all = new Map<string, number>();
+  const unconfirmed = new Map<string, number>();
+  kept.forEach((one, i) => {
+    for (const line of one.ret.lines) {
+      all.set(line.saleLineId, (all.get(line.saleLineId) ?? 0) + line.quantity);
+      if (confirmed[i] === undefined) unconfirmed.set(line.saleLineId, (unconfirmed.get(line.saleLineId) ?? 0) + line.quantity);
+    }
+  });
+  return { all, unconfirmed };
+}
+
+/**
+ * Adds the return, its stock movements (what goes back on the shelf) and its waiting entry to
+ * `write`. Refuses, by aborting, when something of the sale came back on this device since it was
+ * found, so a line never comes back twice from two windows.
+ */
+async function putReturn(s: Store, write: IDBTransaction, draft: ReturnDraft, body: ReturnNew): Promise<Movement[]> {
+  const { all } = await returnedHere(write, draft.sale.id);
+  for (const line of draft.sale.lines) {
+    if ((all.get(line.id) ?? 0) > line.returned) {
+      write.abort();
+      throw new SaleStoreError('changed');
+    }
+  }
+  write.objectStore('return').add({ id: body.id, ret: body, personId: s.personId, draft } satisfies KeptReturn);
+  const movements: Movement[] = [];
+  for (const one of draft.lines) {
+    const line = draft.sale.lines.find((each) => each.id === one.saleLineId)!;
+    if (one.goesTo !== 'shelf' || !line.variantId) continue;
+    // Not known on the device: the server adds it, and the stock copy catches up.
+    const contains = containsOf(s.businessId, line.variantId, line.unitId, line.measure);
+    if (contains === undefined) continue;
+    movements.push({ id: crypto.randomUUID(), saleId: body.id, variantId: line.variantId, quantity: one.quantity * contains, deviceTime: body.deviceTime });
+  }
+  const moves = write.objectStore('movement');
+  movements.forEach((one) => moves.add(one));
+  write.objectStore('waiting').add({ kind: 'return', id: body.id, personId: s.personId, body } satisfies Waiting);
+  return movements;
+}
+
+function addPending(s: Store, movements: Movement[]): void {
+  for (const one of movements) {
+    s.pending.set(one.variantId, (s.pending.get(one.variantId) ?? 0) + one.quantity);
+    s.pendingStock.set(one.variantId, (s.pendingStock.get(one.variantId) ?? 0) + one.quantity);
+  }
+}
+
+function readyToReturn(s: Store, ret: ReturnDraft): { till: Till; shiftId: string } {
+  if (!can(s.roles, 'start_return')) throw new SaleStoreError('not_allowed');
+  if (!s.till) throw new SaleStoreError('no_till');
+  if (!s.shift) throw new SaleStoreError('no_shift');
+  if (s.shiftCounted) throw new SaleStoreError('counted');
+  if (ret.lines.length === 0) throw new SaleStoreError('empty');
+  return { till: s.till, shiftId: s.shift.id };
+}
+
+export interface ReturnFinished {
+  ret: ReturnNew;
+  /** For returnSlipOf. */
+  draft: ReturnDraft;
+  till: Till;
+  tillCount: number;
+}
+
+/**
+ * Finishes a return without a new sale: all of its value goes back as `refunds` (all cash when
+ * left out). Money going out needs 'refund' approved first (askReturnApproval in day-store.ts).
+ * The return, its stock movements and one waiting entry are saved in ONE strict transaction, then
+ * sent in order with the sales. Works without internet.
+ * Throws SaleStoreError 'not_allowed', 'no_till', 'no_shift', 'counted', 'empty', 'approval_needed'
+ * or 'changed', and RangeError when the refunds do not add up to the value.
+ */
+export async function finishReturn(ret: ReturnDraft, options: { refunds?: RefundInput[] } = {}): Promise<ReturnFinished> {
+  const s = current();
+  await s.ready;
+  const { till, shiftId } = readyToReturn(s, ret);
+  const value = returnTotalOf(ret);
+  if (value > 0 && !ret.approvals.some((one) => one.action === 'refund')) throw new SaleStoreError('approval_needed');
+  const refunds = refundsOf(options.refunds, value, normalReference);
+  const body = returnOf(ret, { tillId: till.id, shiftId, deviceTime: new Date().toISOString() }, null, refunds);
+  const write = strict(needDb(s), ['return', 'confirmed', 'movement', 'waiting']);
+  const saved = done(write);
+  let movements: Movement[];
+  try {
+    movements = await putReturn(s, write, ret, body);
+    await saved;
+  } catch (error) {
+    await saved.catch(() => undefined);
+    throw error;
+  }
+  if (store === s) {
+    addPending(s, movements);
+    s.waiting++;
+    emit();
+  }
+  kick();
+  return { ret: body, draft: ret, till, tillCount: s.tillCount };
+}
+
+/**
+ * Starts a swap: a new, empty open sale paid in part by this return. Sell works as usual on it;
+ * Totals then shows `credit`, `due` (what the customer pays) and `moneyOut` (what they get back).
+ * Park or finish the open sale first: this replaces it. Throws SaleStoreError 'not_allowed', or
+ * 'empty' when nothing comes back or what comes back is worth 0.
+ */
+export function beginSwap(ret: ReturnDraft): Draft {
+  const s = current();
+  if (!can(s.roles, 'start_return')) throw new SaleStoreError('not_allowed');
+  // A swap is paid in part by the return, so it must be worth something (the server refuses a credit of 0).
+  if (ret.lines.length === 0 || returnTotalOf(ret) === 0) throw new SaleStoreError('empty');
+  return change({ ...emptyDraft({ businessId: s.businessId, personId: s.personId, tillId: s.till?.id ?? '' }), swap: withoutRefundApproval(ret) });
+}
+
+/** Gives up the swap on the open sale; its lines stay as a plain sale. Nothing of the return was saved. */
+export function cancelSwap(): Draft {
+  const s = current();
+  return change({ ...s.draft, swap: null, payments: [], approvals: [] });
+}
+
+/**
+ * Finishes a swap: the return and the new sale with `credit`, in ONE strict transaction, the return
+ * first in the waiting list. The payments cover total − credit; what the return is worth beyond the
+ * total goes back as `refunds` (all cash when left out), and only then is 'refund' needed. The first
+ * sale never changes. finishSale calls this for a swap, so Pay needs nothing else.
+ * Throws as finishSale and finishReturn.
+ */
+export async function finishSwap(options: { refunds?: RefundInput[] } = {}): Promise<Finished> {
+  const s = current();
+  await s.ready;
+  const draft = s.draft;
+  const ret = draft.swap;
+  if (!ret) throw new SaleStoreError('swap');
+  const { till, shiftId } = readyToReturn(s, ret);
+  if (draft.lines.length === 0) throw new SaleStoreError('empty');
+  const totals = totalsOf(draft);
+  if (!totals.isPaid) throw new SaleStoreError('not_paid');
+  if (needsOf(draft, s.roles, s.discountLimitPercent).length) throw new SaleStoreError('approval_needed');
+  const refunds = refundsOf(options.refunds, totals.moneyOut, normalReference);
+  const fixed: Draft = { ...draft, tillId: till.id, isPractice: false };
+  s.finished.add(draft.id);
+  await s.writing;
+
+  const write = strict(needDb(s), ['sale', 'movement', 'waiting', 'draft', 'parked', 'return', 'confirmed']);
+  const saved = done(write);
+  let sale: Sale;
+  let body: ReturnNew;
+  const movements: Movement[] = [];
+  try {
+    const deviceTime = new Date().toISOString();
+    body = returnOf(ret, { tillId: till.id, shiftId, deviceTime }, { credit: totals.credit, saleId: draft.id }, refunds);
+    // The return goes first in the waiting list, so the server has it when the sale's credit arrives.
+    movements.push(...(await putReturn(s, write, ret, body)));
+    const sales = write.objectStore('sale');
+    const last = await result(sales.index('real').openKeyCursor(IDBKeyRange.bound([till.id, 0], [till.id, Infinity]), 'prev'));
+    const number = last ? (last.key as [string, number])[1] + 1 : 1;
+    sale = saleOf(fixed, shiftId, number, deviceTime);
+    const refs = [...new Set(sale.payments.flatMap((one) => (one.reference ? [one.reference] : [])))];
+    sales.add({ id: sale.id, sale, personId: s.personId, refs, realKey: [till.id, number] } satisfies KeptSale);
+    const sold = fixed.lines.map((line) => ({ id: crypto.randomUUID(), saleId: sale.id, variantId: line.variantId, quantity: -baseQuantity(line), deviceTime }));
+    const moves = write.objectStore('movement');
+    sold.forEach((one) => moves.add(one));
+    movements.push(...sold);
+    write.objectStore('waiting').add({ kind: 'sale', id: sale.id, personId: s.personId, body: sale } satisfies Waiting);
+    write.objectStore('draft').delete(s.personId);
+    await saved;
+  } catch (error) {
+    await saved.catch(() => undefined);
+    s.finished.delete(draft.id);
+    throw error;
+  }
+
+  if (store === s) {
+    addPending(s, movements);
+    s.waiting += 2;
+    s.draft = emptyDraft({ businessId: s.businessId, personId: s.personId, tillId: till.id });
+    emit();
+  }
+  kick();
+  return { sale, till, tillCount: s.tillCount, swap: { ret: body, draft: ret } };
+}
+
 // ---- Parking ----
 
 /**
@@ -678,6 +965,8 @@ export async function parkSale(name: string): Promise<ParkedOnDevice> {
   const s = current();
   await s.ready;
   if (!s.till) throw new SaleStoreError('no_till');
+  // A swap is finished or given up, never parked: its return would be left half made.
+  if (s.draft.swap) throw new SaleStoreError('swap');
   const draft = { ...s.draft, tillId: s.till.id };
   if (draft.lines.length === 0) throw new SaleStoreError('empty');
   const id = crypto.randomUUID();
@@ -756,7 +1045,7 @@ async function loadPending(s: Store): Promise<void> {
   ]);
   // Not on the server, or saved there after the copy was pulled: Infinity means "after both".
   const when = new Map<string, number>();
-  for (const one of [...waiting, ...aside]) if (one.kind === 'sale') when.set(one.id, Infinity);
+  for (const one of [...waiting, ...aside]) if (one.kind === 'sale' || one.kind === 'return') when.set(one.id, Infinity);
   for (const one of recent) if (!when.has(one.id)) when.set(one.id, one.at);
   const moves = read.objectStore('movement').index('sale');
   const lists = await Promise.all([...when.keys()].map((id) => result(moves.getAll(id) as IDBRequest<Movement[]>)));
@@ -849,9 +1138,34 @@ function refusedOrLater(answer: Answered): Outcome {
   return { kind: 'later' };
 }
 
-const PATHS: Record<Exclude<WaitingKind, 'countLines'>, string> = {
-  sale: '/sales', shift: '/shifts', parked: '/parked-sales', count: '/counts', shelfCheck: '/shelf-checks',
-};
+function pathOf(entry: Waiting): { path: string; body: unknown } {
+  switch (entry.kind) {
+    case 'shiftCount': {
+      const body = entry.body as ShiftCountBody;
+      return { path: `/shifts/${encodeURIComponent(body.shiftId)}/count`, body: body.count };
+    }
+    case 'shiftClose': {
+      const body = entry.body as ShiftCloseBody;
+      return { path: `/shifts/${encodeURIComponent(body.shiftId)}/close`, body: body.close };
+    }
+    default: {
+      const paths: Record<Exclude<WaitingKind, 'countLines' | 'shiftCount' | 'shiftClose'>, string> = {
+        sale: '/sales', shift: '/shifts', parked: '/parked-sales', count: '/counts', shelfCheck: '/shelf-checks', return: '/returns', cash: '/cash-movements',
+      };
+      return { path: paths[entry.kind as keyof typeof paths], body: entry.body };
+    }
+  }
+}
+
+const whole = (value: unknown): value is number => Number.isSafeInteger(value);
+
+/** A ShiftCounted from our server, or null when the answer is not one. */
+function shiftCountedOf(body: unknown): ShiftCounted | null {
+  const answer = body as Partial<ShiftCounted> | undefined;
+  if (!answer || !whole(answer.expected) || !whole(answer.counted) || !whole(answer.difference)) return null;
+  const byMethod = Array.isArray(answer.byMethod) ? answer.byMethod.filter((one) => whole(one?.amount) && typeof one?.method === 'string') : [];
+  return { expected: answer.expected, counted: answer.counted, difference: answer.difference, byMethod };
+}
 
 /** The body of a countLines entry: one line of one count. */
 export interface CountLineBody {
@@ -869,18 +1183,23 @@ async function sendOne(entry: Waiting, batch: Waiting[]): Promise<Outcome> {
     if (!answer.answered) return { kind: 'later' };
     return answer.status === 204 ? { kind: 'saved', flagged: false } : refusedOrLater(answer);
   }
-  const answer = await ask('POST', PATHS[entry.kind], entry.body);
+  const sent = pathOf(entry);
+  const answer = await ask('POST', sent.path, sent.body);
   if (!answer.answered) return { kind: 'later' };
-  if (entry.kind === 'sale' && answer.status === 200) {
-    // A Wi-Fi sign-in page also answers 200. Only our server names the sale it saved.
-    const body = answer.body as Partial<SaleSaved>;
+  if ((entry.kind === 'sale' || entry.kind === 'return') && answer.status === 200) {
+    // A Wi-Fi sign-in page also answers 200. Only our server names the sale or return it saved.
+    const body = answer.body as Partial<SaleSaved | ReturnSaved>;
     return body.saved === entry.id ? { kind: 'saved', flagged: Boolean(body.flagged) } : { kind: 'later' };
+  }
+  if (entry.kind === 'shiftCount' && answer.status === 200) {
+    const counted = shiftCountedOf(answer.body);
+    return counted ? { kind: 'saved', flagged: false, answer: counted } : { kind: 'later' };
   }
   if (entry.kind === 'shelfCheck' && answer.status === 200) {
     const body = answer.body as Partial<ShelfCheckSaved> | undefined;
     return body && 'checkedBefore' in body ? { kind: 'saved', flagged: false, answer: { checkedBefore: body.checkedBefore ?? null } } : { kind: 'later' };
   }
-  if (entry.kind !== 'sale' && entry.kind !== 'shelfCheck' && answer.status === 204) return { kind: 'saved', flagged: false };
+  if (!['sale', 'return', 'shelfCheck', 'shiftCount'].includes(entry.kind) && answer.status === 204) return { kind: 'saved', flagged: false };
   return refusedOrLater(answer);
 }
 
@@ -937,12 +1256,12 @@ async function sendRound(s: Store): Promise<Round> {
       const outcome = await sendOne(entry, batch);
       if (outcome.kind === 'later') return 'later';
       const at = new Date().toISOString();
-      const write = strict(db, ['waiting', 'aside', 'confirmed', 'shelfCheck']);
+      const write = strict(db, ['waiting', 'aside', 'confirmed', 'shelfCheck', 'shiftCount']);
       const saved = done(write);
       for (const one of batch) {
         if (outcome.kind === 'refused') {
           write.objectStore('aside').add({ ...one, reason: outcome.reason, status: outcome.status, at } satisfies SetAside);
-        } else if (one.kind === 'sale') {
+        } else if (one.kind === 'sale' || one.kind === 'return') {
           write.objectStore('confirmed').put({ id: one.id, at: Date.now(), flagged: outcome.flagged });
           savedSale = true;
         } else if (one.kind === 'countLines' || one.kind === 'count') {
@@ -957,6 +1276,20 @@ async function sendRound(s: Store): Promise<Round> {
               outcome.kind === 'refused'
                 ? { ...kept.result, sentAt: null, refused: outcome.reason }
                 : { ...kept.result, sentAt: at, checkedBefore: (outcome.answer as ShelfCheckSaved).checkedBefore },
+            );
+          };
+        }
+        if (one.kind === 'shiftCount') {
+          // The server's numbers win; the device's own stay as they were counted.
+          const counts = write.objectStore('shiftCount');
+          const kept = counts.get((one.body as ShiftCountBody).shiftId);
+          kept.onsuccess = () => {
+            const was = kept.result as KeptShiftCount | undefined;
+            if (!was) return;
+            counts.put(
+              outcome.kind === 'refused'
+                ? ({ ...was, refused: outcome.reason } satisfies KeptShiftCount)
+                : ({ ...was, server: outcome.answer as ShiftCounted, refused: null } satisfies KeptShiftCount),
             );
           };
         }
@@ -1045,6 +1378,33 @@ export async function deviceWork(): Promise<DeviceWork> {
   const s = current();
   await s.ready;
   return { businessId: s.businessId, personId: s.personId, roles: s.roles, db: needDb(s) };
+}
+
+/** For day-store.ts: the till and the open shift too. */
+export interface DayWork extends DeviceWork {
+  till: Till | null;
+  tillCount: number;
+  shift: KeptShift | null;
+  shiftCounted: boolean;
+}
+
+/** Throws SaleStoreError 'no_business' or 'no_storage'. */
+export async function dayWork(): Promise<DayWork> {
+  const s = current();
+  await s.ready;
+  return { businessId: s.businessId, personId: s.personId, roles: s.roles, db: needDb(s), till: s.till, tillCount: s.tillCount, shift: s.shift, shiftCounted: s.shiftCounted };
+}
+
+/** After day-store.ts saved the count or the close of the open shift. */
+export function shiftMoved(work: DeviceWork, shiftId: string, step: 'counted' | 'closed'): void {
+  const s = store;
+  if (!s || s.db !== work.db || s.shift?.id !== shiftId) return;
+  if (step === 'counted') s.shiftCounted = true;
+  else {
+    s.shift = null;
+    s.shiftCounted = false;
+  }
+  emit();
 }
 
 /** After `added` entries were put in the waiting list in a transaction that is on the disk: count them and send. */

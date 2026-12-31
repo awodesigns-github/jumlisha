@@ -830,6 +830,10 @@ export const en = {
     count: 'A stock count',
     countLine: 'A counted item',
     shelfCheck: 'A shelf check',
+    return: 'A return',
+    cash: 'Cash in or out',
+    shiftCount: 'A till count',
+    shiftClose: 'Closing a till',
     at: 'Refused at {time}.',
     reasons: {
       approval: 'It needed a manager’s approval.',

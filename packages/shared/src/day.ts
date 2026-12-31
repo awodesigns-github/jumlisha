@@ -20,7 +20,11 @@ export interface SaleForReturn {
   lines: {
     id: string;
     nameAtSale: string;
+    /** In the unit sold: pieces, or grams and millilitres when pricedPer is 1000. */
     quantity: number;
+    pricedPer: 1 | 1000;
+    /** The unit's name, such as a carton; null for the base unit. */
+    unitName: string | null;
     total: number;
     /** Already returned from this line, in the unit sold. */
     returned: number;

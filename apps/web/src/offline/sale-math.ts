@@ -7,11 +7,15 @@
  * - The sale discount is shared over the lines' totals after their own discounts, with
  *   shareDiscount. A line's `discount` sent to the server is its own discount plus its share.
  * - Payments must equal the total. Only cash may be more, and the difference is the change.
+ * - A swap (phase 5, decision 3) is a return plus this sale. The return's value pays for the sale
+ *   first, as `credit`, up to its total; payments cover only total − credit, and what the return is
+ *   worth beyond the total goes back to the customer as money out, which needs 'refund' approved.
  */
 import {
   type Approval, type ApprovalAction, type ParkedSale, type Payment, type PaymentMethod, type Product, type Role, type Sale,
   type SaleLine, type Variant, lineTotal, percentOf, pricedPer, shareDiscount,
 } from '@jumlisha/shared';
+import { type ReturnDraft, returnTotalOf, withoutRefundApproval } from './return-math';
 
 export interface DraftLine {
   id: string;
@@ -61,6 +65,11 @@ export interface Draft {
   approvals: Approval[];
   /** The parked sale it came from, if any. */
   parkedSaleId: string | null;
+  /**
+   * A swap: the return that pays for this sale in part. Saved with the sale in one transaction by
+   * finishSwap. Left out by drafts kept before phase 5.
+   */
+  swap?: ReturnDraft | null;
 }
 
 export interface LineSums {
@@ -84,13 +93,19 @@ export interface Totals {
   /** Every discount: lineDiscounts + saleDiscount. */
   discount: number;
   total: number;
+  /** A swap: the part of the total the return pays. 0 otherwise. */
+  credit: number;
+  /** What the payments must cover: total − credit. */
+  due: number;
+  /** A swap: what the return is worth beyond the total, given back to the customer. 0 otherwise. */
+  moneyOut: number;
   paid: number;
   cashPaid: number;
   /** Still to pay, never below 0. */
   left: number;
-  /** Cash taken minus the cash part of the total. */
+  /** Cash taken minus the cash part of what is due. */
   change: number;
-  /** Payments cover the total, and only cash is more. */
+  /** Payments cover what is due, and only cash is more. */
   isPaid: boolean;
 }
 
@@ -105,6 +120,7 @@ export function emptyDraft(at: { businessId: string; personId: string; tillId: s
     payments: [],
     approvals: [],
     parkedSaleId: null,
+    swap: null,
   };
 }
 
@@ -129,10 +145,13 @@ export function totalsOf(draft: Draft): Totals {
   const subtotal = gross.reduce((a, b) => a + b, 0);
   const total = lines.reduce((a, b) => a + b.total, 0);
   const lineDiscounts = draft.lines.reduce((a, b) => a + b.ownDiscount, 0);
+  const returned = draft.swap ? returnTotalOf(draft.swap) : 0;
+  const credit = Math.min(returned, total);
+  const due = total - credit;
   const paid = draft.payments.reduce((a, b) => a + b.amount, 0);
   const cashPaid = draft.payments.filter((one) => one.method === 'cash').reduce((a, b) => a + b.amount, 0);
   const notCash = paid - cashPaid;
-  const isPaid = draft.lines.length > 0 && paid >= total && notCash <= total;
+  const isPaid = draft.lines.length > 0 && paid >= due && notCash <= due;
   return {
     lines,
     subtotal,
@@ -140,10 +159,13 @@ export function totalsOf(draft: Draft): Totals {
     saleDiscount: draft.saleDiscount,
     discount: lineDiscounts + draft.saleDiscount,
     total,
+    credit,
+    due,
+    moneyOut: returned - credit,
     paid,
     cashPaid,
-    left: Math.max(0, total - paid),
-    change: isPaid ? paid - total : 0,
+    left: Math.max(0, due - paid),
+    change: isPaid ? paid - due : 0,
     isPaid,
   };
 }
@@ -166,14 +188,23 @@ export function approvalsNeeded(draft: Draft, roles: readonly Role[], discountLi
   if (!draft.isPractice && (twice || draft.payments.some((one) => one.usedBefore)) && !has('reference_used_before')) {
     needed.push('reference_used_before');
   }
+  // A swap needs a manager or owner only when money goes out.
+  if (draft.swap && totals.moneyOut > 0 && !draft.swap.approvals.some((one) => one.action === 'refund')) needed.push('refund');
   return needed;
 }
 
 // ---- Changing the open sale. Each returns a new draft. ----
 
-/** Approvals of a discount no longer hold once the lines or discounts change. */
+/**
+ * Approvals of a discount no longer hold once the lines or discounts change. Nor does a swap's
+ * refund approval: the money going out depends on the total.
+ */
 function withoutDiscountApproval(draft: Draft): Draft {
-  return { ...draft, approvals: draft.approvals.filter((one) => one.action !== 'discount_above_limit') };
+  return {
+    ...draft,
+    approvals: draft.approvals.filter((one) => one.action !== 'discount_above_limit'),
+    ...(draft.swap ? { swap: withoutRefundApproval(draft.swap) } : {}),
+  };
 }
 
 function whole(value: number, what: string, min = 0): void {
@@ -294,8 +325,17 @@ export function removePayment(draft: Draft, paymentId: string): Draft {
   };
 }
 
+/** A 'refund' approval on a swap belongs to its return; every other approval to the sale. */
 export function withApproval(draft: Draft, approval: Approval): Draft {
+  if (approval.action === 'refund' && draft.swap) {
+    return { ...draft, swap: { ...draft.swap, approvals: [...draft.swap.approvals.filter((one) => one.action !== 'refund'), approval] } };
+  }
   return { ...draft, approvals: [...draft.approvals.filter((one) => one.action !== approval.action), approval] };
+}
+
+/** The id an approval of `action` on this draft is signed for: the swap's return for 'refund', else the sale. */
+export function approvalTargetOf(draft: Draft, action: ApprovalAction): string {
+  return action === 'refund' && draft.swap ? draft.swap.id : draft.id;
 }
 
 // ---- What is sent ----
@@ -333,6 +373,8 @@ export function saleOf(draft: Draft, shiftId: string, number: number, deviceTime
     change: totals.change,
     approvals: draft.approvals.map(({ id, action, approvedBy, method, token }) => ({ id, action, approvedBy, method, token })),
     parkedSaleId: draft.parkedSaleId,
+    // Sent only on a swap, so a plain sale stays as phase 3 sent it.
+    ...(draft.swap ? { credit: { returnId: draft.swap.id, amount: totals.credit } } : {}),
   };
 }
 

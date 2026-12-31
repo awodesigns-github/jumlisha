@@ -212,6 +212,10 @@ function asideTitle(t: Text, entry: SetAside): string {
     count: t.deviceSales.count,
     countLines: t.deviceSales.countLine,
     shelfCheck: t.deviceSales.shelfCheck,
+    return: t.deviceSales.return,
+    cash: t.deviceSales.cash,
+    shiftCount: t.deviceSales.shiftCount,
+    shiftClose: t.deviceSales.shiftClose,
   };
   return titles[entry.kind];
 }

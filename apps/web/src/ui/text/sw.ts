@@ -856,6 +856,11 @@ export const sw: Text = {
     count: 'Hesabu ya stoo',
     countLine: 'Bidhaa iliyohesabiwa',
     shelfCheck: 'Ukaguzi wa rafu',
+    // Needs a native speaker's check.
+    return: 'Bidhaa iliyorudishwa',
+    cash: 'Pesa iliyoingia au kutoka',
+    shiftCount: 'Hesabu ya droo',
+    shiftClose: 'Kufunga droo',
     at: 'Yalikataliwa saa {time}.',
     reasons: {
       approval: 'Yalihitaji meneja akubali.',
