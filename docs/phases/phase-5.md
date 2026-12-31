@@ -72,3 +72,4 @@ Joseph decided that the fields drawn in Figma are built too:
 
 Still left out, because they go against a decision or a rule: the branch field (a shop with one branch never sees the word), inviting a helper by phone (email only in the MVP), "Count again" and an optional explanation on closing (a till is counted once and a difference needs an explanation), and the printer section (waits for the printer trial).
 - Where Figma and the Lead's own shapes differed, Figma was followed: the count reasons of 7.5 ("Used in the shop", "Not known") and the This month / This year choice on the download (9.8). "Selling most" and "Not moving" are also shown on Sales, as 9.3 draws them.
+- Figma 3.7 draws the discount reason as typed text; it is a choice of reasons, with a note for "Other", so the owner can count them. "Selling most" and "Not moving" are on Today, not yet on Sales.
