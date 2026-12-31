@@ -109,6 +109,8 @@ function ChooseBusiness({ me, onChosen }: { me: Me; onChosen?: () => void }) {
 
   if (single?.deviceRemoved) return <DeviceRemoved business={single.name} />;
   if (removedFrom) return <DeviceRemoved business={removedFrom} />;
+  // Refused because the business removed this device, not for a missing role.
+  if (failure?.reason === 'device_removed') return <DeviceRemoved business={single?.name ?? me.businesses[0]?.name ?? ''} />;
   if (only && !failure) return <div className="min-h-dvh bg-background" />;
   return (
     <AuthScreen
