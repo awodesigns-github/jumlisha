@@ -58,3 +58,4 @@ Left for the fix round: business details on the slip, and opening a return or a 
 - **A count may not be dated in the future** beyond a few minutes.
 - **Removing a device with an open till or unsent items** needs the owner to confirm; its open till can then be counted and closed by the owner from Today.
 - **Backups** take the database password from a password file, never the command line, and `backups/` is kept out of git.
+- **Known limit:** the part of a swap sale paid by the return's credit cannot be refunded again, only the part paid in money. To be settled with Joseph.
