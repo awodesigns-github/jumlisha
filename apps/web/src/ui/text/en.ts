@@ -1215,7 +1215,7 @@ export const en = {
     doneWord: 'Done',
     start: 'Start with {name}',
     chooseFirst: 'Choose a shelf to start.',
-    noShelves: 'No shelves yet. Add a category first.',
+    noShelves: 'No shelves yet. The owner or a manager adds them under Products, Categories.',
     allChecked: '{checked} of {total} checked on this device.',
     scanHint: 'Scan the barcode of each item on this shelf.',
     find: 'Find an item without a barcode',

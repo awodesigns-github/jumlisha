@@ -83,7 +83,8 @@ function Shelves({ me, current }: { me: Me; current: CurrentBusiness }) {
   const category = categories?.find((one) => one.id === shelf);
   if (category) return <Scanning shell={shell} categoryId={category.id} shelfName={category.name} total={totals.get(category.id) ?? 0} waiting={sales.waiting} onLeave={() => setShelf(null)} />;
 
-  const shelves = (categories ?? []).filter((one) => (totals.get(one.id) ?? 0) > 0 || one.productCount > 0);
+  // Every category is a shelf, also an empty one: in a new shop, scanning is how a helper adds the items.
+  const shelves = categories ?? [];
   const first = shelves.find((one) => (checked.get(one.id) ?? 0) < (totals.get(one.id) ?? 0)) ?? shelves[0];
   const all = shelves.reduce((sum, one) => sum + (totals.get(one.id) ?? 0), 0);
   const done = shelves.reduce((sum, one) => sum + Math.min(checked.get(one.id) ?? 0, totals.get(one.id) ?? 0), 0);
