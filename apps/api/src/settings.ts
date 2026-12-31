@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 
 /**
  * Settings read once at start. Anything unsafe needs NODE_ENV to say development or test out
@@ -52,6 +52,20 @@ function approvalSecret(): Buffer {
   return Buffer.from(value, 'utf8');
 }
 
+/**
+ * Encrypts the approvers' device keys in the database. Production refuses to start without one.
+ * Development and tests make one at start, so keys given out before a restart stop working.
+ */
+function deviceKeySecret(): Buffer {
+  const value = process.env.DEVICE_KEY_SECRET;
+  if (!value) {
+    if (!isDevelopment) throw new Error('Set DEVICE_KEY_SECRET, at least 32 random characters, to keep device keys encrypted.');
+    return randomBytes(32);
+  }
+  if (value.length < 32) throw new Error('DEVICE_KEY_SECRET must be at least 32 characters.');
+  return createHash('sha256').update(value, 'utf8').digest();
+}
+
 export const settings = {
   /** GET /api/test/outbox exists, so tests can read codes and links back. */
   outbox: process.env.SMS_OUTBOX === '1',
@@ -67,5 +81,6 @@ export const settings = {
    */
   testEmail: isDevelopment ? (process.env.TEST_EMAIL?.trim().toLowerCase() || null) : null,
   approvalSecret: approvalSecret(),
+  deviceKeySecret: deviceKeySecret(),
   isDevelopment,
 } as const;

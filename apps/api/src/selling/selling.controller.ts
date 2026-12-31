@@ -1,6 +1,6 @@
 import { Body, Controller, Get, HttpCode, Inject, Param, Post } from '@nestjs/common';
 import {
-  type ApprovalAction, type ApprovalToken, type ReferenceUse, type Right, type Role, type SaleSaved, type Till,
+  type ApprovalAction, type ApprovalToken, type DeviceKey, type ReferenceUse, type Right, type Role, type SaleSaved, type Till,
   can, lineTotal, percentOf, pricedPer,
 } from '@jumlisha/shared';
 import type pg from 'pg';
@@ -11,6 +11,7 @@ import { AuthService } from '../auth/auth.service.js';
 import { Address, type Auth, Session, needRight } from '../auth/session.js';
 import { addDevice, audit } from '../people/me.js';
 import { money, optional } from '../products/products.js';
+import { newDeviceKey, offlineApprovalMatches } from './device-keys.js';
 import {
   APPROVAL_ACTIONS, type SaleIn, approvalToken, checkSums, deviceTime, readLines, readSale, reference, refuse, tokenMatches,
 } from './sale-check.js';
@@ -29,28 +30,29 @@ interface Seller {
  * The person may do `right` in the session's business. Rules, Working without internet 7: a sale
  * made offline by someone whose role was removed since is kept and marked for the owner. Their
  * session no longer reaches the business, so this is the only place that reads the business the
- * session had: it lets such a person send what they made, flagged, and only when the business's
- * own record shows they lost a role that could sell, on a device the business has not removed.
- * Everyone else without the right is refused.
+ * session had: it lets such a person send what they made, flagged, only when the business's own
+ * record shows they lost a role that could sell, on a device the business has not removed, and only
+ * for what the device made before that change. Later ones are refused with role_removed, so the
+ * device keeps them aside. Everyone else without the right is refused.
  */
-async function seller(database: Database, auth: Auth | undefined, right: Right): Promise<Seller> {
+async function seller(database: Database, auth: Auth | undefined, right: Right, madeAt: Date): Promise<Seller> {
   if (!auth) throw fail('not_signed_in');
   if (auth.business && can(auth.business.roles, right)) return { businessId: auth.business.id, roles: auth.business.roles, flags: [] };
   const businessId = auth.business?.id ?? auth.formerBusinessId;
   if (!businessId) throw fail('not_allowed');
   // The session's own business, set by the server when the person was active there.
-  const lostRole = await database.inBusiness(businessId, async (db) => {
-    const { rows } = await db.query<{ lost: boolean }>(
-      `select exists (
-         select from audit_event e join membership m on m.id = e.target_id
-         where e.action = 'roles_changed' and m.person_id = $1
-           and (e.before -> 'roles') ?| $3 and not coalesce((e.after -> 'roles') ?| $3, false)
-       ) and not exists (select from device d where d.id = $2 and d.removed_at is not null) as lost`,
+  const lostAt = await database.inBusiness(businessId, async (db) => {
+    const { rows } = await db.query<{ lost_at: Date | null }>(
+      `select (select max(e.created_at) from audit_event e join membership m on m.id = e.target_id
+               where e.action = 'roles_changed' and m.person_id = $1
+                 and (e.before -> 'roles') ?| $3 and not coalesce((e.after -> 'roles') ?| $3, false)) as lost_at
+       where not exists (select from device d where d.id = $2 and d.removed_at is not null)`,
       [auth.personId, auth.deviceId, SELLING_ROLES],
     );
-    return rows[0]!.lost;
+    return rows[0]?.lost_at ?? null;
   });
-  if (!lostRole) throw fail('not_allowed');
+  if (!lostAt) throw fail('not_allowed');
+  if (madeAt.getTime() >= lostAt.getTime()) throw refuse('not_allowed', 'role_removed');
   return { businessId, roles: [], flags: ['seller_lost_role'] };
 }
 
@@ -80,6 +82,8 @@ interface VariantFacts {
   product_id: string;
   price: number;
   cost: number | null;
+  tax_category: string | null;
+  retired_at: Date | null;
 }
 
 interface UnitFacts {
@@ -87,6 +91,7 @@ interface UnitFacts {
   variant_id: string;
   contains: number;
   price: number;
+  retired_at: Date | null;
 }
 
 @Controller()
@@ -162,7 +167,7 @@ export class SellingController {
     const tillId = check.uuid(input.tillId);
     const openingCash = money(input.openingCash);
     const time = deviceTime(input.deviceTime);
-    const who = await seller(this.database, session, 'run_own_shift');
+    const who = await seller(this.database, session, 'run_own_shift', time);
     await this.database.inBusiness(who.businessId, async (db) => {
       const known = await db.query('select from shift where id = $1 and till_id = $2 and opened_by = $3', [id, tillId, session.personId]);
       if (known.rowCount) return;
@@ -221,7 +226,25 @@ export class SellingController {
         action: 'approval', personId: person.id, deviceId: session.deviceId, address, targetId: saleId,
         after: { action, approvalId, askedBy: session.personId, method: 'online' },
       });
-      return { approvalId, approvedBy: person.id, token: approvalToken(approvalId, business.id, action, saleId, person.id) };
+      // A fresh key, so the approver can also approve on this device offline later.
+      const deviceKey = await newDeviceKey(db, person.id, session.deviceId);
+      return { approvalId, approvedBy: person.id, token: approvalToken(approvalId, business.id, action, saleId, person.id), deviceKey };
+    });
+  }
+
+  /**
+   * The key a manager or owner signed in on this device uses to sign offline approvals here. A new
+   * one replaces the old one. The server keeps it encrypted, and only its functions read it.
+   */
+  @Post('device-key')
+  @HttpCode(200)
+  async deviceKey(@Session() session: Auth, @Address() address: string | null): Promise<DeviceKey> {
+    const business = needRight(session, 'sell');
+    if (!business.roles.includes('manager') && !business.roles.includes('owner')) throw fail('not_allowed');
+    return this.database.inBusiness(business.id, async (db) => {
+      const key = await newDeviceKey(db, session.personId, session.deviceId);
+      await audit(db, { action: 'device_key', personId: session.personId, deviceId: session.deviceId, address });
+      return key;
     });
   }
 
@@ -236,10 +259,15 @@ export class SellingController {
   async sale(@Body() body: unknown, @Session() session: Auth, @Address() address: string | null): Promise<SaleSaved> {
     const sale = readSale(body);
     const sums = checkSums(sale);
-    const who = await seller(this.database, session, 'sell');
+    const who = await seller(this.database, session, 'sell', sale.deviceTime);
     return this.database.inBusiness(who.businessId, async (db) => {
       const known = await this.known(db, sale);
       if (known) return known;
+      if (sale.isPractice) {
+        // Practice is for setting up. Once the business is live every sale is real.
+        const { rows: live } = await db.query<{ is_live: boolean }>('select is_live from business');
+        if (live[0]?.is_live) throw refuse('not_allowed', 'practice_after_live');
+      }
       const { branchId } = await deviceTill(db, session.deviceId, sale.tillId);
       const shift = await db.query('select from shift where id = $1 and till_id = $2', [sale.shiftId, sale.tillId]);
       if (!shift.rowCount) throw refuse('invalid', 'no_shift');
@@ -250,7 +278,7 @@ export class SellingController {
       const discount = sums.discount + shortfall;
       if (discount > (await this.discountLimit(db, who.roles, sums.subtotal + shortfall))) needed.add('discount_above_limit');
       if (await this.referenceUsed(db, sale)) needed.add('reference_used_before');
-      await this.checkApprovals(db, sale, who.businessId, session.deviceId, needed, flags);
+      await this.checkApprovals(db, sale, who.businessId, session.personId, session.deviceId, needed, flags);
       if (sale.isPractice) flags.push('practice');
 
       const added = await db.query(
@@ -330,12 +358,13 @@ export class SellingController {
   /** What each line sells, in this business. The price may differ when it changed while offline. */
   private async checkLines(db: pg.PoolClient, sale: SaleIn, flags: string[]) {
     const { rows: variants } = await db.query<VariantFacts>(
-      `select v.id, p.base_unit, p.is_counted, p.id as product_id, v.price, v.cost
+      `select v.id, p.base_unit, p.is_counted, p.id as product_id, v.price, v.cost, p.tax_category, v.retired_at
        from variant v join product p on p.id = v.product_id where v.id = any($1)`,
       [sale.lines.map((line) => line.variantId)],
     );
     const unitIds = sale.lines.flatMap((line) => (line.unitId ? [line.unitId] : []));
-    const { rows: units } = await db.query<UnitFacts>('select id, variant_id, contains, price from unit where id = any($1)', [unitIds]);
+    const { rows: units } = await db.query<UnitFacts>('select id, variant_id, contains, price, retired_at from unit where id = any($1)', [unitIds]);
+    const madeAt = sale.deviceTime.getTime();
     let priceDiffers = false;
     let shortfall = 0;
     const out = [];
@@ -344,12 +373,18 @@ export class SellingController {
       if (!variant) throw refuse('invalid', 'unknown_item');
       const unit = line.unitId ? units.find((one) => one.id === line.unitId && one.variant_id === line.variantId) : undefined;
       if (line.unitId && !unit) throw refuse('invalid', 'unknown_item');
+      // Something taken away is sold only by a sale made before it was.
+      const retiredAt = Math.min(variant.retired_at?.getTime() ?? Infinity, unit?.retired_at?.getTime() ?? Infinity);
+      if (madeAt >= retiredAt) throw refuse('invalid', 'retired_item');
+      if (line.taxCategory !== variant.tax_category) throw refuse('invalid', 'tax');
+      if (line.taxAmount > line.total) throw refuse('invalid', 'tax');
       // A unit is priced for one of it; the base unit for one piece, or for a kilogram or litre.
       if (line.pricedPer !== (unit ? 1 : pricedPer(variant.base_unit))) throw refuse('invalid', 'priced_per');
-      const baseQuantity = unit ? line.quantity * unit.contains : line.quantity;
+      const contains = unit ? await this.containsAt(db, unit, sale.deviceTime) : 1;
+      const baseQuantity = line.quantity * contains;
       if (baseQuantity > MAX_WHOLE) throw refuse('invalid', 'quantity');
       const price = unit ? unit.price : variant.price;
-      if (line.unitPrice !== price && !(await this.wasPrice(db, line.variantId, line.unitId, line.unitPrice))) {
+      if (line.unitPrice !== price && !(await this.wasPrice(db, line.variantId, line.unitId, line.unitPrice, sale.deviceTime))) {
         priceDiffers = true;
         // A price below the server's counts as a discount, so it cannot pass the limit unseen.
         if (line.unitPrice < price) shortfall += lineTotal({ ...line, unitPrice: price, discount: 0 }) - lineTotal({ ...line, discount: 0 });
@@ -360,14 +395,24 @@ export class SellingController {
     return { lines: out, shortfall };
   }
 
-  /** The price was this one in the last 14 days, so a device that was offline may still have it. */
-  private async wasPrice(db: pg.PoolClient, variantId: string, unitId: string | null, price: number): Promise<boolean> {
-    const { rowCount } = await db.query(
-      `select from price_change where variant_id = $1 and unit_id is not distinct from $2
-         and (old_price = $3 or new_price = $3) and created_at > now() - interval '14 days' limit 1`,
-      [variantId, unitId, price],
+  /** The unit's size when the sale was made: before a later change, the size that change replaced. */
+  private async containsAt(db: pg.PoolClient, unit: UnitFacts, madeAt: Date): Promise<number> {
+    const { rows } = await db.query<{ old_contains: number }>(
+      `select old_contains from price_change where unit_id = $1 and old_contains is not null and created_at > $2
+       order by created_at, id limit 1`,
+      [unit.id, madeAt],
     );
-    return Boolean(rowCount);
+    return rows[0]?.old_contains ?? unit.contains;
+  }
+
+  /** The price was this one until a change made after the sale, so the device had not heard of it yet. */
+  private async wasPrice(db: pg.PoolClient, variantId: string, unitId: string | null, price: number, madeAt: Date): Promise<boolean> {
+    const { rows } = await db.query<{ old_price: number | null }>(
+      `select old_price from price_change where variant_id = $1 and unit_id is not distinct from $2 and created_at > $3
+       order by created_at, id limit 1`,
+      [variantId, unitId, madeAt],
+    );
+    return rows[0]?.old_price === price;
   }
 
   /** Manager and owner give any discount. Anyone else has the cashier's limit. Null is no limit. */
@@ -401,28 +446,36 @@ export class SellingController {
    * Every needed approval must be there. An online one carries the server's token for this sale
    * and approver. An offline one was checked by the device: it is kept and the sale is flagged.
    */
+  /**
+   * Every needed approval must be there. An online one carries the server's token for this sale
+   * and approver. An offline one carries the device's signature with the approver's key for this
+   * device; it is kept and the sale is flagged. Either way the approver must be a manager or owner
+   * now, and a manager never approves their own sale.
+   */
   private async checkApprovals(
-    db: pg.PoolClient, sale: SaleIn, businessId: string, deviceId: string, needed: Set<ApprovalAction>, flags: string[],
+    db: pg.PoolClient, sale: SaleIn, businessId: string, sellerId: string, deviceId: string, needed: Set<ApprovalAction>, flags: string[],
   ): Promise<void> {
     for (const approval of sale.approvals) {
+      const { rows } = await db.query<{ roles: Role[] }>(
+        `select roles from membership where person_id = $1 and status = 'active' and (ends_at is null or ends_at > now())`,
+        [approval.approvedBy],
+      );
+      const roles = rows[0]?.roles ?? [];
+      const isOwner = roles.includes('owner');
+      const mayApprove = (isOwner || roles.includes('manager')) && (isOwner || approval.approvedBy !== sellerId);
       if (approval.method === 'online') {
-        const signed = tokenMatches(approval.token!, approval.id, businessId, approval.action, sale.id, approval.approvedBy);
+        const signed = tokenMatches(approval.token, approval.id, businessId, approval.action, sale.id, approval.approvedBy);
         const { rowCount } = await db.query(
           `select from approval where id = $1 and target_id = $2 and action = $3 and approved_by = $4 and method = 'online'`,
           [approval.id, sale.id, approval.action, approval.approvedBy],
         );
         if (!signed || !rowCount) throw refuse('not_allowed', 'approval_token');
+        if (!mayApprove) throw refuse('not_allowed', 'approval_invalid');
       } else {
-        const { rows } = await db.query<{ roles: Role[]; status: string; ends_at: Date | null; known: boolean }>(
-          `select m.roles, m.status, m.ends_at, device_known(m.person_id, $2) as known from membership m where m.person_id = $1`,
-          [approval.approvedBy, deviceId],
-        );
-        const member = rows[0];
-        if (!member) throw refuse('invalid', 'approver_unknown');
+        const device = await db.query('select from device where id = $1 and removed_at is null', [deviceId]);
+        const signed = await offlineApprovalMatches(db, approval.token, approval.id, sale.id, approval.action, approval.approvedBy, deviceId);
+        if (!signed || !mayApprove || !device.rowCount) throw refuse('not_allowed', 'approval_invalid');
         flags.push('offline_approval');
-        const active = member.status === 'active' && (!member.ends_at || member.ends_at.getTime() > Date.now());
-        if (!active || !(member.roles.includes('manager') || member.roles.includes('owner'))) flags.push('offline_approver_not_allowed');
-        if (!member.known) flags.push('offline_approver_new_device');
       }
       needed.delete(approval.action);
     }
@@ -459,7 +512,7 @@ export class SellingController {
     const name = check.text(input.name, 60);
     const lines = readLines(input.lines);
     const time = deviceTime(input.deviceTime);
-    const who = await seller(this.database, session, 'sell');
+    const who = await seller(this.database, session, 'sell', time);
     await this.database.inBusiness(who.businessId, async (db) => {
       const known = await db.query('select from parked_sale where id = $1 and parked_by = $2', [id, session.personId]);
       if (known.rowCount) return;

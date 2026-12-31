@@ -43,7 +43,7 @@ export interface ApprovalIn {
   action: ApprovalAction;
   approvedBy: string;
   method: 'online' | 'offline';
-  token: string | null;
+  token: string;
 }
 
 export interface SaleIn {
@@ -117,15 +117,14 @@ function readApproval(value: unknown): ApprovalIn {
   const one = check.object(value);
   if (!APPROVAL_ACTIONS.includes(one.action as ApprovalAction)) throw fail('invalid');
   if (one.method !== 'online' && one.method !== 'offline') throw fail('invalid');
-  const token = one.token === undefined || one.token === null ? null : one.token;
-  if (token !== null && (typeof token !== 'string' || !/^[A-Za-z0-9_-]{20,100}$/.test(token))) throw fail('invalid');
-  if (one.method === 'online' && token === null) throw fail('invalid');
+  // Checked with the sale: one that is missing or does not verify refuses it with approval_invalid.
+  const token = typeof one.token === 'string' && one.token.length <= 128 ? one.token : '';
   return {
     id: check.uuid(one.id),
     action: one.action as ApprovalAction,
     approvedBy: check.uuid(one.approvedBy),
     method: one.method,
-    token: token as string | null,
+    token,
   };
 }
 

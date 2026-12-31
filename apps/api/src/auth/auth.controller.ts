@@ -211,7 +211,7 @@ export class AuthController {
     if (!isStrongPassword(password)) throw fail('weak_password');
     const passwordHash = await hashPassword(password);
     return this.database.outside(async (db) => {
-      const { personId } = await this.auth.checkCode<ResetPayload>(db, challengeId, code, 'reset');
+      const { personId } = await this.auth.checkResetCode<ResetPayload>(db, challengeId, code, deviceId, address);
       // A challenge for a login without an account has a code nobody was sent, so it is never right.
       if (!personId) throw fail('code_expired');
       const { rows } = await db.query<{ phone: string | null }>('select phone from person_profile($1)', [personId]);

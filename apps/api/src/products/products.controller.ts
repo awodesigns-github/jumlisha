@@ -354,17 +354,26 @@ export class ProductsController {
       for (const [position, one] of variantList.entries()) {
         const old = known.get(one.id);
         if (old) {
+          // One taken away never comes back: sales and old devices point at it as it was.
+          if (old.retired) throw fail('invalid', 409);
           // A known id keeps its price and cost: those change through POST /api/variants/:id/price.
-          await db.query('update variant set option_values = $2, position = $3, retired_at = null where id = $1', [
+          await db.query('update variant set option_values = $2, position = $3 where id = $1', [
             one.id, JSON.stringify(one.optionValues), position,
           ]);
         } else {
           if (one.price === undefined) throw fail('invalid');
+          // A new variant on a saved product sells at a new price, so it needs the right to set one.
+          if (!can(roles, 'change_price')) throw fail('not_allowed');
           if (one.cost !== undefined && one.cost !== null && !seeCost) throw fail('not_allowed');
           await db.query(
             `insert into variant (id, business_id, product_id, option_values, price, cost, position, created_by, device_id)
              values ($1, current_business(), $2, $3, $4, $5, $6, $7, $8)`,
             [one.id, productId, JSON.stringify(one.optionValues), one.price, one.cost ?? null, position, session.personId, session.deviceId],
+          );
+          await db.query(
+            `insert into price_change (id, business_id, variant_id, old_price, new_price, new_cost, created_by, device_id)
+             values ($1, current_business(), $2, null, $3, $4, $5, $6)`,
+            [crypto.randomUUID(), one.id, one.price, one.cost ?? null, session.personId, session.deviceId],
           );
         }
       }
@@ -397,20 +406,23 @@ export class ProductsController {
         }
         const old = known.get(one.id);
         if (old) {
-          if (old.variant_id !== variantId) throw fail('invalid');
+          if (old.retired || old.variant_id !== variantId) throw fail('invalid', 409);
           // A new size changes what a carton sells for, like a new price.
           if ((old.price !== one.price || old.contains !== one.contains) && !mayPrice) throw fail('not_allowed');
-          await db.query('update unit set name = $2, contains = $3, position = $4, retired_at = null where id = $1', [
-            one.id, one.name, one.contains, position,
-          ]);
-          if (old.price !== one.price) {
-            await db.query('select * from unit_price_change($1, $2, null, $3, $4)', [one.id, one.price, session.personId, session.deviceId]);
-          }
+          await db.query('update unit set name = $2, position = $3 where id = $1', [one.id, one.name, position]);
+          // Price and size change in one step, with a price_change row (migration 013).
+          await db.query('select * from unit_change($1, $2, $3, null, $4, $5)', [one.id, one.price, one.contains, session.personId, session.deviceId]);
         } else {
+          if (!mayPrice) throw fail('not_allowed');
           await db.query(
             `insert into unit (id, business_id, variant_id, name, contains, price, position, created_by, device_id)
              values ($1, current_business(), $2, $3, $4, $5, $6, $7, $8)`,
             [one.id, variantId, one.name, one.contains, one.price, position, session.personId, session.deviceId],
+          );
+          await db.query(
+            `insert into price_change (id, business_id, variant_id, unit_id, old_price, new_price, new_contains, created_by, device_id)
+             values ($1, current_business(), $2, $3, null, $4, $5, $6, $7)`,
+            [crypto.randomUUID(), variantId, one.id, one.price, one.contains, session.personId, session.deviceId],
           );
         }
       }

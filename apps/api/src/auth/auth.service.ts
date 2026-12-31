@@ -13,6 +13,8 @@ const ACCOUNT_LIMIT = 20;
 // Many phones share one address behind a mobile network, so this one is wide.
 const ADDRESS_LIMIT = 100;
 const WINDOW_MINUTES = 15;
+/** Wrong reset codes for one account, on all devices and challenges, in the window. */
+const RESET_ACCOUNT_LIMIT = 10;
 /** Requests for a code in one hour, to one contact and from one address, answered or not. */
 const CODES_TO_CONTACT = 5;
 const CODES_FROM_ADDRESS = 30;
@@ -51,6 +53,29 @@ export class AuthService {
     const ok = await passwordMatches(stored, password);
     if (ok) await this.database.outside((db) => db.query('select sign_in_try_right($1)', [reserved.try_id]));
     return ok;
+  }
+
+  /**
+   * Checks a reset code with limits per account, across every challenge and login of that account,
+   * as for passwords: the try is reserved as wrong first, and turned right only by a right code.
+   */
+  async checkResetCode<T>(db: pg.PoolClient, challengeId: string, code: string, deviceId: string, address: string | null): Promise<T> {
+    const { rows: owner } = await this.database.outside((client) =>
+      client.query<{ account: string | null }>('select code_account($1) as account', [challengeId]),
+    );
+    const account = owner[0]?.account;
+    if (!account) throw fail('code_expired');
+    const { rows } = await this.database.outside((client) =>
+      client.query<{ try_id: string | null; paused_until: Date | null }>(
+        'select * from sign_in_try_reserve($1, $2, $3, $4, $5, $6, $7, $8)',
+        [account, deviceId, address, SIGN_IN_TRIES, SIGN_IN_PAUSE_MINUTES, RESET_ACCOUNT_LIMIT, ADDRESS_LIMIT, WINDOW_MINUTES],
+      ),
+    );
+    const reserved = rows[0]!;
+    if (!reserved.try_id) throw new ApiException({ code: 'paused', retryAt: reserved.paused_until!.toISOString() });
+    const payload = await this.checkCode<T>(db, challengeId, code, 'reset');
+    await this.database.outside((client) => client.query('select sign_in_try_right($1)', [reserved.try_id]));
+    return payload;
   }
 
   /**
