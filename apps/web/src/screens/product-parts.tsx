@@ -5,7 +5,7 @@ import type { Text } from '../ui/text/en';
 
 /** What every signed-in screen passes to AppScreen. */
 export function shellOf(me: Me, current: CurrentBusiness) {
-  return { initials: initialsOf(me.person.fullName), canSeePeople: can(current.roles, 'invite_cashier_or_stock_keeper') };
+  return { initials: initialsOf(me.person.fullName), canSeePeople: can(current.roles, 'invite_cashier_or_stock_keeper'), canSell: can(current.roles, 'sell') };
 }
 export type Shell = ReturnType<typeof shellOf>;
 

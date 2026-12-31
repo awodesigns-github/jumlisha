@@ -1,4 +1,4 @@
-import { ArrowLeft, ChevronRight, Package, Users } from 'lucide-react';
+import { ArrowLeft, ChevronRight, Package, Store, Users } from 'lucide-react';
 import type { FormEvent, ReactNode } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router';
 import { LogoMark, LogoMobile, Logo, PanelLogo, PatternBand } from './brand';
@@ -80,25 +80,35 @@ interface AppScreenProps {
   panel?: ReactNode;
   initials: string;
   canSeePeople: boolean;
+  canSell?: boolean;
+}
+
+/** The side rail of a laptop and a tablet. People see only the areas they may use. */
+export function Rail({ initials, canSeePeople, canSell }: { initials: string; canSeePeople: boolean; canSell?: boolean }) {
+  const { t } = useText();
+  return (
+    <nav aria-label={t.common.appName} className="hidden w-[96px] shrink-0 flex-col items-center gap-16 border-r border-border bg-card py-16 lg:flex">
+      <NavLink to="/" aria-label={t.common.home}>
+        <LogoMark />
+      </NavLink>
+      {canSell && <RailItem to="/sell" label={t.common.sell} icon={<Store size={24} aria-hidden />} also="/pay" />}
+      <RailItem to="/products" label={t.common.products} icon={<Package size={24} aria-hidden />} also="/categories" />
+      {canSeePeople && <RailItem to="/people" label={t.common.people} icon={<Users size={24} aria-hidden />} also="/roles" />}
+      <NavLink to="/settings" className="mt-auto flex flex-col items-center gap-2">
+        <span className="shape type-label-small flex size-40 items-center justify-center bg-muted text-foreground">{initials}</span>
+        <span className="sr-only">{t.settings.title}</span>
+      </NavLink>
+    </nav>
+  );
 }
 
 /** Signed-in screens: a band and a title on a phone, a side rail on a laptop. */
-export function AppScreen({ title, back, aside, children, actions, panel, initials, canSeePeople }: AppScreenProps) {
+export function AppScreen({ title, back, aside, children, actions, panel, initials, canSeePeople, canSell }: AppScreenProps) {
   const { t } = useText();
   const navigate = useNavigate();
   return (
     <div className="flex min-h-dvh bg-background">
-      <nav aria-label={t.common.appName} className="hidden w-[96px] shrink-0 flex-col items-center gap-16 border-r border-border bg-card py-16 lg:flex">
-        <NavLink to="/" aria-label={t.common.home}>
-          <LogoMark />
-        </NavLink>
-        <RailItem to="/products" label={t.common.products} icon={<Package size={24} aria-hidden />} also="/categories" />
-        {canSeePeople && <RailItem to="/people" label={t.common.people} icon={<Users size={24} aria-hidden />} also="/roles" />}
-        <NavLink to="/settings" className="mt-auto flex flex-col items-center gap-2">
-          <span className="shape type-label-small flex size-40 items-center justify-center bg-muted text-foreground">{initials}</span>
-          <span className="sr-only">{t.settings.title}</span>
-        </NavLink>
-      </nav>
+      <Rail initials={initials} canSeePeople={canSeePeople} canSell={canSell} />
       <div className="flex min-w-0 flex-1 flex-col">
         <PatternBand size="slim" className="lg:hidden" />
         <main className="flex flex-1 flex-col lg:flex-row">

@@ -475,15 +475,13 @@ function Details({ product, categoryName, onPick, onEdit, onSaved }: { product: 
       </div>
       <CardList>
         <CardRow icon={<LayoutGrid size={24} aria-hidden />} title={t.newProduct.category} detail={categoryName} end={<RowAction>{t.common.change}</RowAction>} onClick={onPick} />
-        {optionKey(product) && (
-          <CardRow
-            icon={<Shirt size={24} aria-hidden />}
-            title={t.newProduct.options}
-            detail={product.variants.map(optionText).join(', ')}
-            end={<RowAction>{t.common.edit}</RowAction>}
-            onClick={() => onEdit('options')}
-          />
-        )}
+        <CardRow
+          icon={<Shirt size={24} aria-hidden />}
+          title={t.newProduct.options}
+          detail={optionKey(product) ? product.variants.map(optionText).join(', ') : t.newProduct.optionsNone}
+          end={<RowAction>{optionKey(product) ? t.common.edit : t.common.add}</RowAction>}
+          onClick={() => onEdit('options')}
+        />
         {product.baseUnit === 'piece' && (
           <CardRow
             icon={<Box size={24} aria-hidden />}

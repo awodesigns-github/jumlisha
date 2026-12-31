@@ -1,15 +1,17 @@
 import { can, type CurrentBusiness, type Me } from '@jumlisha/shared';
-import { Clock, Lock, User } from 'lucide-react';
+import { Clock, Inbox, Lock, Store, User } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Navigate, useLocation, useNavigate } from 'react-router';
 import { Button } from '../ui/button';
 import { Notice } from '../ui/notice';
-import { AppScreen, AuthScreen, CardList, CardRow, initialsOf } from '../ui/screen';
+import { AppScreen, AuthScreen, CardList, CardRow } from '../ui/screen';
 import { fill, useText } from '../ui/text';
 import { api } from './api';
 import { chooseProductCopy } from '../offline/products-copy';
 import { ErrorNotice, rolesText, useAction } from './parts';
-import { mayArrangeCategories } from './product-parts';
+import { mayArrangeCategories, shellOf } from './product-parts';
+import { DeviceSalesSheet } from './sell-parts';
+import { useSaleStore } from '../offline/sale-store';
 import { useSession } from './session';
 
 /** How often a waiting screen asks again. "This page changes by itself." */
@@ -160,17 +162,32 @@ function Home({ me, current }: { me: Me; current: CurrentBusiness }) {
   const mayInvite = can(current.roles, 'invite_cashier_or_stock_keeper');
   const mayAdd = can(current.roles, 'add_products');
   const mayArrange = mayArrangeCategories(current.roles);
+  const maySell = can(current.roles, 'sell');
+  const isOwner = can(current.roles, 'run_business');
+  const sale = useSaleStore(me);
+  const [device, setDevice] = useState(false);
   const first = me.person.fullName.split(' ')[0] ?? '';
 
   if (current.roles.length === 0) return <NoRole me={me} />;
   if (choosing) return <ChooseBusiness me={me} onChosen={() => setChoosing(false)} />;
 
   return (
-    <AppScreen title={current.name} initials={initialsOf(me.person.fullName)} canSeePeople={mayInvite}>
+    <AppScreen title={current.name} {...shellOf(me, current)}>
       <p className="type-section text-foreground">{fill(t.home.greeting, { name: first })}</p>
       <p className="type-body text-muted-foreground">{fill(t.home.signedInAs, { name: `${me.person.fullName}, ${rolesText(t, current.roles).toLowerCase()}` })}</p>
-      <Notice title={t.home.nextTitle} detail={t.home.nextDetail} />
       <CardList>
+        {maySell && <CardRow icon={<Store size={24} aria-hidden />} title={t.common.sell} detail={t.home.sellDetail} onClick={() => void navigate('/sell')} />}
+        {isOwner && (
+          <CardRow
+            icon={<Inbox size={24} aria-hidden />}
+            title={t.deviceSales.title}
+            detail={[
+              sale.waiting > 0 ? fill(t.deviceSales.waiting, { count: sale.waiting }) : t.deviceSales.allSent,
+              sale.aside > 0 ? fill(sale.aside === 1 ? t.sell.asideOne : t.sell.aside, { count: sale.aside }) : '',
+            ].filter(Boolean).join('. ')}
+            onClick={() => setDevice(true)}
+          />
+        )}
         <CardRow title={t.products.title} detail={mayAdd ? t.home.productsDetail : t.home.productsLook} onClick={() => void navigate('/products')} />
         {mayArrange && <CardRow title={t.categories.title} detail={t.categories.intro} onClick={() => void navigate('/categories')} />}
         {mayInvite && <CardRow title={t.people.title} detail={t.people.add} onClick={() => void navigate('/people')} />}
@@ -200,12 +217,13 @@ function Home({ me, current }: { me: Me; current: CurrentBusiness }) {
           disabled={leaving}
           onClick={() => {
             setLeaving(true);
-            void signOut().finally(() => navigate('/sign-in'));
+            void signOut().then((left) => (left ? navigate('/sign-in') : setLeaving(false)));
           }}
         >
           {t.common.signOut}
         </Button>
       </div>
+      <DeviceSalesSheet open={device} waiting={sale.waiting} onClose={() => setDevice(false)} />
     </AppScreen>
   );
 }

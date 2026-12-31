@@ -8,10 +8,12 @@ import { HomeScreen } from './home';
 import { InviteScreen } from './invite';
 import { LockedScreen } from './locked';
 import { PeopleScreen } from './people';
+import { PayScreen } from './pay';
 import { NewProductScreen } from './product-new';
 import { ProductScreen, ProductsScreen } from './products';
 import { RegisterScreen, SetupScreen } from './register';
 import { RolesScreen } from './roles';
+import { SellScreen } from './sell';
 import { SessionProvider } from './session';
 import { SettingsScreen } from './settings';
 import { SignInScreen } from './sign-in';
@@ -46,6 +48,8 @@ const router = createBrowserRouter(
         { path: '/products/:id', element: <ProductScreen /> },
         { path: '/products/:id/barcode', element: <BarcodeScreen /> },
         { path: '/categories', element: <CategoriesScreen /> },
+        { path: '/sell', element: <SellScreen /> },
+        { path: '/pay', element: <PayScreen /> },
         { path: '*', element: <HomeScreen /> },
       ],
     },

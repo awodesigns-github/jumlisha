@@ -6,6 +6,7 @@ import { TextField } from '../ui/field';
 import { Notice } from '../ui/notice';
 import { AuthScreen } from '../ui/screen';
 import { useText } from '../ui/text';
+import { rememberPassword } from '../offline/offline-sign-in';
 import { api, deviceId } from './api';
 import { CodeStep, ErrorNotice, PasswordStep, useAction } from './parts';
 import { useSession } from './session';
@@ -72,6 +73,7 @@ export function ForgotScreen() {
         onBack={() => setStep({ name: 'code', challengeId: step.challengeId })}
         onSubmit={async (password) => {
           const signedIn = await api.passwordReset({ challengeId: step.challengeId, code: step.code, password, deviceId: deviceId() });
+          void rememberPassword(signedIn, password);
           setMe(signedIn);
           setStep({ name: 'done' });
         }}

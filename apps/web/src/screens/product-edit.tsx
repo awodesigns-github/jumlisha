@@ -32,6 +32,9 @@ export function optionKey(product: Product): string | null {
   return Object.keys(product.variants[0]?.optionValues ?? {})[0] ?? null;
 }
 
+type OptionKind = 'size' | 'colour' | 'flavour' | 'other';
+const OPTION_KINDS: readonly OptionKind[] = ['size', 'colour', 'flavour', 'other'];
+
 interface ValueDraft {
   id: string;
   value: string;
@@ -43,9 +46,13 @@ interface ValueDraft {
 /** 7.41, 7.42 and 7.43 on a phone, 7.46 on a laptop. */
 export function OptionsEditor({ frame, product, onDone }: EditorProps) {
   const { t } = useText();
-  const key = optionKey(product) ?? t.options.kinds.size;
+  const known = optionKey(product);
+  // A product without options gets them here: first say what changes, then name the one it has.
+  const [kind, setKind] = useState<OptionKind>('size');
+  const [other, setOther] = useState('');
+  const key = known ?? (kind === 'other' ? other.trim() : t.options.kinds[kind]);
   const [values, setValues] = useState<ValueDraft[]>(() =>
-    product.variants.map((variant) => ({ id: variant.id, value: variant.optionValues[key] ?? optionText(variant), isNew: false, price: String(variant.price) })),
+    product.variants.map((variant) => ({ id: variant.id, value: known ? (variant.optionValues[known] ?? optionText(variant)) : '', isNew: false, price: String(variant.price) })),
   );
   const [open, setOpen] = useState<string | null>(null);
   const [adding, setAdding] = useState('');
@@ -55,7 +62,7 @@ export function OptionsEditor({ frame, product, onDone }: EditorProps) {
   const clean = (value: string) => value.trim();
   const duplicate = (value: string, id?: string) => values.some((one) => one.id !== id && clean(one.value).toLowerCase() === clean(value).toLowerCase());
   const priceOf = (draft: ValueDraft) => readWhole(draft.price);
-  const wrong = values.some((draft) => !clean(draft.value) || duplicate(draft.value, draft.id) || (draft.isNew && priceOf(draft) === null));
+  const wrong = !key || values.some((draft) => !clean(draft.value) || duplicate(draft.value, draft.id) || (draft.isNew && priceOf(draft) === null));
   const changed =
     values.length !== product.variants.length ||
     values.some((draft) => {
@@ -85,7 +92,7 @@ export function OptionsEditor({ frame, product, onDone }: EditorProps) {
       <OneValue
         frame={frame}
         product={product}
-        keyName={key}
+        keyName={key || t.options.kinds.other}
         draft={current}
         last={values.length === 1}
         taken={(value) => duplicate(value, current.id)}
@@ -113,19 +120,32 @@ export function OptionsEditor({ frame, product, onDone }: EditorProps) {
 
   return frame({
     title: fill(t.editOptions.title, { name: product.name }),
-    intro: fill(t.editOptions.intro, { count: values.length, what: key.toLowerCase() }),
+    intro: known ? fill(t.editOptions.intro, { count: values.length, what: key.toLowerCase() }) : t.editOptions.firstIntro,
     onBack: () => onDone(),
     body: (
       <>
         <ErrorNotice failure={failure} />
-        <CardList label={key}>
+        {!known && (
+          <>
+            <Chips
+              label={t.options.what}
+              options={OPTION_KINDS.map((one) => ({ value: one, label: t.options.kinds[one] }))}
+              value={kind}
+              onChange={setKind}
+            />
+            {kind === 'other' && (
+              <TextField label={t.options.otherName} value={other} onChange={(event) => setOther(event.target.value)} error={tried && !other.trim() ? t.fields.required : undefined} />
+            )}
+          </>
+        )}
+        <CardList label={key || t.options.title}>
           {values.map((draft) => {
             const price = priceOf(draft);
             const problem = tried && (!clean(draft.value) || duplicate(draft.value, draft.id) || (draft.isNew && price === null));
             return (
               <CardRow
                 key={draft.id}
-                title={clean(draft.value) || '–'}
+                title={clean(draft.value) || (known ? '–' : fill(t.editOptions.nameThisOne, { what: (key || t.options.kinds.other).toLowerCase() }))}
                 detail={problem ? <span className="text-problem-text">{t.editOptions.fix}</span> : draft.isNew ? t.editOptions.newOne : undefined}
                 end={
                   <>
@@ -148,7 +168,7 @@ export function OptionsEditor({ frame, product, onDone }: EditorProps) {
         >
           <TextField
             className="flex-1"
-            label={fill(t.options.addValue, { what: key.toLowerCase() })}
+            label={fill(t.options.addValue, { what: (key || t.options.kinds.other).toLowerCase() })}
             value={adding}
             onChange={(event) => setAdding(event.target.value)}
             hint={t.options.addHint}
