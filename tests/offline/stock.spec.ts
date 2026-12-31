@@ -107,9 +107,9 @@ test('Count while selling: count 10, sell 1 without internet during the count, a
   await page.getByRole('button', { name: 'Sell' }).click();
   await expect(page.locator('body')).toHaveAttribute('data-last-number', '1');
   expect(await page.evaluate(([p, v]) => (window as unknown as W).lib.sales.stockLeftOf(p!, v!)?.left, [product.id, variantId])).toBe(9);
-  // Accepting needs internet. Just after losing it the device cannot tell, so it may say not_sent.
+  // Accepting needs internet: offline, even just after the server answered (phase 4 review).
   const offline = await page.evaluate((id) => (window as unknown as W).lib.counts.acceptCount(id).then(() => 'accepted', (error: { code?: string }) => error.code), countId);
-  expect(['offline', 'not_sent']).toContain(offline);
+  expect(offline).toBe('offline');
   expect((await pool.query('select from stock_count where id = $1', [countId])).rowCount).toBe(0);
 
   // Closed and opened again before the internet comes back: the count and the sale wait on the device.

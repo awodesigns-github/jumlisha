@@ -40,7 +40,8 @@ test.each(TABLES)('reads only its own %s', async (table) => {
 
 test('cannot change, move or take over a product of the other business', async () => {
   expect((await asA(`update product set name = 'Taken' where id = $1`, [b.product])).rowCount).toBe(0);
-  await expect(asA('update product set business_id = $1 where id = $2', [b.business, a.product])).rejects.toThrow(/row-level security/);
+  // Since migration 017 the app may not update business_id at all; before, row-level security stopped it.
+  await expect(asA('update product set business_id = $1 where id = $2', [b.business, a.product])).rejects.toThrow(/permission denied|row-level security/);
   await expect(asA('insert into product (id, business_id, name) values ($1, $2, $3)', [randomUUID(), b.business, 'Planted'])).rejects.toThrow(/row-level security/);
   await expect(asA('delete from product where id = $1', [b.product])).rejects.toThrow(/permission denied/);
   const { rows } = await admin.query('select id, name, business_id from product where business_id = $1', [b.business]);

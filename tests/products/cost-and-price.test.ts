@@ -50,7 +50,9 @@ describe('cost', () => {
     const added = await client.post<Product>('/products', { id: randomUUID(), name: 'Test Bila Gharama', price: 500 });
     expect(added.status).toBe(200);
     expect(hasCost(added.body)).toBe(false);
-    const changed = await client.put<Product>(`/products/${product.id}`, { lowAt: 3 });
+    // Since the phase 4 review a helper changes only a product they added that still waits for its price.
+    const target = who === 'helper' ? added.body : product;
+    const changed = await client.put<Product>(`/products/${target.id}`, { lowAt: 3 });
     expect(changed.status).toBe(200);
     expect(hasCost(changed.body)).toBe(false);
     const coded = await client.post<Product>(`/products/${product.id}/barcodes`, { code: ean13(), variantId: product.variants[0]!.id });

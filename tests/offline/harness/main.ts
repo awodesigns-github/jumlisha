@@ -12,7 +12,8 @@ import * as signIn from '../../../apps/web/src/offline/offline-sign-in';
 import * as counts from '../../../apps/web/src/offline/count-store';
 import * as imports from '../../../apps/web/src/offline/import-file';
 import * as stock from '../../../apps/web/src/offline/stock-copy';
+import * as shelves from '../../../apps/web/src/offline/shelf-store';
 import { SaleTrial } from '../../../apps/web/src/offline/sale-trial';
 
-Object.assign(window, { lib: { copy, sales, signIn, counts, imports, stock } });
+Object.assign(window, { lib: { copy, sales, signIn, counts, imports, stock, shelves } });
 createRoot(document.getElementById('root')!).render(createElement(SaleTrial));
