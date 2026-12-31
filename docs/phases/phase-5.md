@@ -48,3 +48,13 @@ Built to the docs where Figma differs:
 - Not in the contract, so not built: 9.3 "Selling most" and "Not moving", "Mark as checked" and "Mark as seen", a branch field, a printer section (waits for the printer trial), and 9.8's separate files (one zip is offered).
 
 Left for the fix round: business details on the slip, and opening a return or a till close from "Needs your attention" (only a summary today).
+
+## Decided in the security review
+
+- **An approver's key never reaches another person's session in the clear.** After an online approval the server sends it sealed under the approver's password (`SealedDeviceKey`), so only that password opens it on the till. `POST /api/device-key` still gives the key to its own owner's session.
+- **Every approval is bound to its amount:** the discount, the payment, the money going out or the closing difference. An approval for a small refund cannot be used for a larger one.
+- **Refunds go back the way the sale was paid:** each method up to what was paid with it, less earlier refunds by that method. A manager cannot turn a mobile money sale into cash from the till.
+- **A closed till takes nothing more**, whatever the device time. After the count, only items made on the till's own device before the count are accepted, and flagged.
+- **A count may not be dated in the future** beyond a few minutes.
+- **Removing a device with an open till or unsent items** needs the owner to confirm; its open till can then be counted and closed by the owner from Today.
+- **Backups** take the database password from a password file, never the command line, and `backups/` is kept out of git.

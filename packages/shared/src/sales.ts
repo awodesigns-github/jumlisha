@@ -47,8 +47,14 @@ export type ApprovalAction = 'discount_above_limit' | 'reference_used_before' | 
 
 export interface ApprovalAsk {
   action: ApprovalAction;
-  /** The sale it is for. */
+  /** The sale it is for; for 'refund' the return id, for 'close_shift' the shift id. */
   saleId: string;
+  /**
+   * What is approved, bound into the token: for 'discount_above_limit' the sale's total discount, for
+   * 'reference_used_before' the payment amount, for 'refund' the money going out, for 'close_shift' the
+   * difference (counted − expected). The server refuses a sale, return or close whose amount differs.
+   */
+  amount: number;
   login: string;
   password: string;
 }
@@ -57,19 +63,38 @@ export interface ApprovalToken {
   approvalId: string;
   approvedBy: string;
   token: string;
-  /** The approver's key for this device, so they can approve here offline later. */
-  deviceKey: DeviceKey;
+  /**
+   * The approver's key for this device, so they can approve here offline later. Never sent in the
+   * clear to another person's session: sealed by the server under the approver's password.
+   */
+  sealedKey: SealedDeviceKey;
+}
+
+/**
+ * A DeviceKey sealed by the server with AES-256-GCM under PBKDF2-SHA-256(password, salt, 600,000
+ * rounds, 32 bytes), the same way the device seals keys itself, so only the approver's password opens it.
+ * All binary values are base64url. The plaintext is the 32 key bytes.
+ */
+export interface SealedDeviceKey {
+  personId: string;
+  deviceId: string;
+  salt: string;
+  iv: string;
+  data: string;
 }
 
 export interface Approval {
   id: string;
   action: ApprovalAction;
+  /** As in ApprovalAsk; bound into the token. */
+  amount: number;
   approvedBy: string;
   method: 'online' | 'offline';
   /**
    * Online: the token from POST /api/approvals.
    * Offline: hex HMAC-SHA256 with the approver's device key over
-   * `${approval.id}|${saleId}|${action}|${approvedBy}|${deviceId}`. The server checks it and refuses
+   * `${approval.id}|${saleId}|${action}|${approvedBy}|${deviceId}|${amount}`, where saleId and amount are
+   * as in ApprovalAsk (a return id or shift id for refunds and closes). The server checks it and refuses
    * a sale whose offline approval does not verify, or whose approver may not approve it.
    */
   token: string;
