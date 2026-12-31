@@ -1,6 +1,12 @@
 {
 	admin off
 	auto_https off
+	servers {
+		# Railway's edge reaches us from a private address. Trusting only those keeps the client's
+		# address in X-Forwarded-For, so the server's limits count each client separately (TRUST_PROXY=2).
+		# A client cannot add a trusted hop of its own, because it never connects from these ranges.
+		trusted_proxies static private_ranges 100.64.0.0/10
+	}
 }
 
 :{$PORT:8080} {

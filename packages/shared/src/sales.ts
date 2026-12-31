@@ -57,6 +57,8 @@ export interface ApprovalToken {
   approvalId: string;
   approvedBy: string;
   token: string;
+  /** The approver's key for this device, so they can approve here offline later. */
+  deviceKey: DeviceKey;
 }
 
 export interface Approval {
@@ -64,8 +66,27 @@ export interface Approval {
   action: ApprovalAction;
   approvedBy: string;
   method: 'online' | 'offline';
-  /** Only for online approvals. */
-  token?: string;
+  /**
+   * Online: the token from POST /api/approvals.
+   * Offline: hex HMAC-SHA256 with the approver's device key over
+   * `${approval.id}|${saleId}|${action}|${approvedBy}|${deviceId}`. The server checks it and refuses
+   * a sale whose offline approval does not verify, or whose approver may not approve it.
+   */
+  token: string;
+}
+
+/**
+ * POST /api/device-key → DeviceKey. For a manager or owner signed in on this device (and returned by
+ * POST /api/approvals for the approver). The device keeps it only encrypted with a key derived from the
+ * person's password (PBKDF2 then AES-GCM), so it also serves to check the password offline.
+ * A new key replaces the old one for that person and device. Removing the device or the person's
+ * manager and owner roles makes it useless.
+ */
+export interface DeviceKey {
+  personId: string;
+  deviceId: string;
+  /** 32 random bytes, base64url. */
+  key: string;
 }
 
 // ---- Sales ----
