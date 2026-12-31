@@ -59,3 +59,15 @@ Left for the fix round: business details on the slip, and opening a return or a 
 - **Removing a device with an open till or unsent items** needs the owner to confirm; its open till can then be counted and closed by the owner from Today.
 - **Backups** take the database password from a password file, never the command line, and `backups/` is kept out of git.
 - **Known limit:** the part of a swap sale paid by the return's credit cannot be refunded again, only the part paid in money. To be settled with Joseph.
+
+## Figma fields added (Joseph, 31 December 2026)
+
+Joseph decided that the fields drawn in Figma are built too:
+- A **reason for a discount** (with a note for "other"), needed with any discount.
+- The **mobile money network** with a mobile money payment: M-Pesa, Mixx by Yas, Airtel Money, HaloPesa, other.
+- A **reason for each count difference** (7.5), asked after accepting so the count is never steered, and **sums per reason** on an item's stock (7.6).
+- **"Selling most" and "Not moving"** on Today (9.3).
+- **"Mark as seen" and "Mark as checked"** on "Needs your attention", kept as a record.
+- **Each download file on its own** (9.8), as well as the one zip.
+
+Still left out, because they go against a decision or a rule: the branch field (a shop with one branch never sees the word), inviting a helper by phone (email only in the MVP), "Count again" and an optional explanation on closing (a till is counted once and a difference needs an explanation), and the printer section (waits for the printer trial).

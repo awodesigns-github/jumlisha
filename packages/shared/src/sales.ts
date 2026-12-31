@@ -7,6 +7,14 @@
 export const PAYMENT_METHODS = ['cash', 'mobile_money', 'card', 'bank'] as const;
 export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
 
+/** Mobile money networks in Tanzania, recorded with a mobile money payment (drawn in Figma 4.2). */
+export const MOBILE_MONEY_PROVIDERS = ['mpesa', 'mixx', 'airtel_money', 'halopesa', 'other'] as const;
+export type MobileMoneyProvider = (typeof MOBILE_MONEY_PROVIDERS)[number];
+
+/** Why a discount was given (drawn in Figma), required with any sale discount or line discount. */
+export const DISCOUNT_REASONS = ['regular_customer', 'damaged_item', 'bulk', 'price_match', 'other'] as const;
+export type DiscountReason = (typeof DISCOUNT_REASONS)[number];
+
 // ---- Tills ----
 
 /**
@@ -141,7 +149,8 @@ export interface Payment {
   method: PaymentMethod;
   amount: number;
   /** For mobile money, card and bank: the number on the message or the card machine's slip. */
-  reference: string | null;
+  reference: string | null;  /** For mobile money only: which network. Null for other methods. */
+  provider?: MobileMoneyProvider | null;
 }
 
 /**
@@ -161,6 +170,9 @@ export interface Sale {
   lines: SaleLine[];
   /** The sale discount before it is shared over the lines. */
   saleDiscount: number;
+  /** Needed when any discount is given; `discountNote` is needed with 'other'. */
+  discountReason?: DiscountReason | null;
+  discountNote?: string | null;
   total: number;
   payments: Payment[];
   /** Cash taken minus the cash part of the total. */

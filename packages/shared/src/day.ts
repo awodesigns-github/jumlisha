@@ -28,7 +28,8 @@ export interface SaleForReturn {
     total: number;
     /** Already returned from this line, in the unit sold. */
     returned: number;
-  }[];
+  }[];  /** How it was paid, less earlier refunds by each method, so refunds go back the same way. */
+  payments: { method: PaymentMethod; paid: number; refunded: number }[];
 }
 
 export interface ReturnLine {
@@ -138,6 +139,10 @@ export interface Today {
   profit: number | null;
   tills: { tillId: string; tillNumber: number; name: string; state: 'open' | 'counted' | 'closed' | 'idle'; difference: number | null }[];
   needsAttention: AttentionItem[];
+  /** Figma 9.3: the five best sellers today by money taken. */
+  sellingMost: { productId: string; name: string; quantity: number; total: number }[];
+  /** Figma 9.3: counted products with stock and no sale in the last 30 days, at most 10, longest first. */
+  notMoving: { productId: string; name: string; onHand: number; lastSoldAt: string | null }[];
 }
 
 export interface AttentionItem {
@@ -154,6 +159,11 @@ export interface AttentionItem {
   /** What to open: a sale, return, shift or count id. */
   targetId: string;
   amount: number | null;
+  /**
+   * Figma "Mark as seen" (flags) and "Mark as checked" (differences): POST /api/attention/:id/seen → 204,
+   * owner and managers, kept as a record. A seen item leaves the list and stays in the history.
+   */
+  seen: { byName: string; at: string } | null;
 }
 
 /** GET /api/sales?from=&to=&tillId=&cursor= → SalesPage, newest first. */
@@ -175,9 +185,11 @@ export interface SalesPage {
 }
 
 /** GET /api/sales/:id → SaleDetail: the sale, its payments, approvals and returns. */
-export interface SaleDetail extends SaleForReturn {
+export interface SaleDetail extends Omit<SaleForReturn, 'payments'> {
   byName: string;
   payments: Payment[];
+  /** What may still go back by each method, as in SaleForReturn.payments. */
+  refundable: SaleForReturn['payments'];
   /** approvedBy is the approver's name. */
   approvals: { action: string; approvedBy: string; method: 'online' | 'offline' }[];
   returns: { id: string; deviceTime: string; value: number; byName: string }[];
@@ -206,6 +218,13 @@ export interface DeviceRow {
   lastSaleAt: string | null;
   isThisDevice: boolean;
 }
+
+/**
+ * Figma 9.8: each file can also be downloaded alone, GET /api/export/:file.csv where file is one of
+ * EXPORT_FILES (owner; audited).
+ */
+export const EXPORT_FILES = ['products', 'stock', 'sales', 'sale-lines', 'payments', 'returns', 'shifts', 'cash-movements', 'people'] as const;
+export type ExportFile = (typeof EXPORT_FILES)[number];
 
 /**
  * GET /api/export.zip → everything the business has, as CSV files in one zip (owner; audited):
