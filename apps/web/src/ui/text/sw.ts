@@ -1258,7 +1258,7 @@ export const sw: Text = {
     doneWord: 'Imekamilika',
     start: 'Anza na {name}',
     chooseFirst: 'Chagua rafu ili kuanza.',
-    noShelves: 'Hakuna rafu bado. Ongeza kundi kwanza.',
+    noShelves: 'Hakuna rafu bado. Mmiliki au meneja anaziongeza kwenye Bidhaa, Makundi.',
     allChecked: '{checked} kati ya {total} zimekaguliwa kwenye kifaa hiki.',
     scanHint: 'Skani barcode ya kila bidhaa kwenye rafu hii.',
     find: 'Tafuta bidhaa isiyo na barcode',
