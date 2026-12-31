@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import type { Product } from '@jumlisha/shared';
+import type { ApprovalToken, Product } from '@jumlisha/shared';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import {
-  type Seat, type Team, addProduct, admin, approve, cleanUp, expectRefused, expectRefusedSale, makeSale, makeTeam, makeTill,
-  seat, sell, send, signInOn, stored,
+  Client, type Seat, type Team, addManager, addProduct, admin, approve, cleanUp, deviceKey, expectRefused, expectRefusedSale, forgedKey,
+  makeSale, makeTeam, makeTill, offlineApproval, seat, sell, send, signInOn, stored,
 } from './helpers.js';
 
 // The server recomputes every sale and refuses one that a correct device could not have made,
@@ -275,30 +275,111 @@ describe('approvals', () => {
     expect(kept.approvals.map((one) => [one.asked_by, one.approved_by])).toEqual([[team.owner.me.person.id, team.owner.me.person.id]]);
   });
 
-  test('an offline approval is kept and flagged; one by a cashier or a stranger is flagged or refused', async () => {
-    const byManager = discounted(cashier);
-    byManager.approvals = [{ id: randomUUID(), action: 'discount_above_limit', approvedBy: team.manager.me.person.id, method: 'offline' }];
-    expect(await send(cashier, byManager)).toMatchObject({ status: 200, body: { saved: byManager.id, flagged: true } });
-    const kept = await stored(byManager.id);
+  test("an offline approval signed with the manager's key for this device is kept and flagged", async () => {
+    const key = await deviceKey(manager.client);
+    const sale = discounted(cashier);
+    sale.approvals = [offlineApproval(key, sale.id, 'discount_above_limit')];
+    expect(await send(cashier, sale)).toMatchObject({ status: 200, body: { saved: sale.id, flagged: true } });
+    const kept = await stored(sale.id);
     expect(kept.sale[0].flags).toContain('offline_approval');
-    expect(kept.sale[0].flags).not.toContain('offline_approver_new_device');
-    expect(kept.approvals.map((one) => [one.method, one.approved_by])).toEqual([['offline', team.manager.me.person.id]]);
-
-    const byCashier = discounted(cashier);
-    byCashier.approvals = [{ id: randomUUID(), action: 'discount_above_limit', approvedBy: team.cashier.me.person.id, method: 'offline' }];
-    expect(await send(cashier, byCashier)).toMatchObject({ status: 200, body: { flagged: true } });
-    expect((await stored(byCashier.id)).sale[0].flags).toEqual(expect.arrayContaining(['offline_approval', 'offline_approver_not_allowed']));
-
-    const stranger = discounted(cashier);
-    stranger.approvals = [{ id: randomUUID(), action: 'discount_above_limit', approvedBy: randomUUID(), method: 'offline' }];
-    expectRefusedSale(await send(cashier, stranger), 422, 'invalid', 'approver_unknown');
-    await nothingKept(stranger.id);
+    expect(kept.approvals.map((one) => [one.method, one.approved_by, one.asked_by])).toEqual([
+      ['offline', team.manager.me.person.id, team.cashier.me.person.id],
+    ]);
   });
 
-  test('an offline approval by a manager who never signed in on this device is flagged for that', async () => {
-    const sale = makeSale(owner, { lines: [{ product: big }], saleDiscount: 2000 });
-    sale.approvals = [{ id: randomUUID(), action: 'discount_above_limit', approvedBy: team.stockKeeper.me.person.id, method: 'offline' }];
-    expect(await send(owner, sale)).toMatchObject({ status: 200, body: { flagged: true } });
-    expect((await stored(sale.id)).sale[0].flags).toEqual(expect.arrayContaining(['offline_approver_not_allowed', 'offline_approver_new_device']));
+  test('the key from an online approval works offline on the same device later', async () => {
+    const first = discounted(cashier);
+    const answer = await cashier.client.post<ApprovalToken>('/approvals', { action: 'discount_above_limit', saleId: first.id, login: team.owner.email, password: team.owner.password });
+    expect(answer.status).toBe(200);
+    expect(answer.body.deviceKey).toMatchObject({ personId: team.owner.me.person.id, deviceId: cashier.client.deviceId });
+    const later = discounted(cashier);
+    later.approvals = [offlineApproval(answer.body.deviceKey, later.id, 'discount_above_limit')];
+    expect(await send(cashier, later)).toMatchObject({ status: 200, body: { flagged: true } });
+  });
+
+  test('a bad or missing signature, or one for another sale, action, device or approver, is refused', async () => {
+    const key = await deviceKey(manager.client);
+    const sale = discounted(cashier);
+    const good = offlineApproval(key, sale.id, 'discount_above_limit');
+    const flipped = good.token!.slice(0, -1) + (good.token!.endsWith('0') ? '1' : '0');
+    const spoilt = [
+      { ...good, token: flipped },
+      { ...good, token: '' },
+      { ...good, token: undefined as unknown as string },
+      { ...good, token: good.token!.toUpperCase() },
+      offlineApproval(key, randomUUID(), 'discount_above_limit', { id: good.id }),
+      { ...offlineApproval(key, sale.id, 'reference_used_before', { id: good.id }), action: 'discount_above_limit' as const },
+      offlineApproval(key, sale.id, 'discount_above_limit', { id: good.id, deviceId: randomUUID() }),
+      // The manager's key, signed as if the owner approved.
+      offlineApproval(key, sale.id, 'discount_above_limit', { approvedBy: team.owner.me.person.id }),
+      // A key nobody was given.
+      offlineApproval(forgedKey(team.manager.me.person.id, cashier.client.deviceId), sale.id, 'discount_above_limit'),
+      { ...good, id: randomUUID() },
+    ];
+    for (const approval of spoilt) {
+      expectRefusedSale(await send(cashier, { ...sale, approvals: [approval] }), 422, 'not_allowed', 'approval_invalid');
+    }
+    await nothingKept(sale.id);
+    expect((await send(cashier, { ...sale, approvals: [good] })).status).toBe(200);
+  });
+
+  test('a manager whose key is for another device cannot approve on this one', async () => {
+    const elsewhere = await deviceKey(team.manager.client);
+    expect(elsewhere.deviceId).not.toBe(cashier.client.deviceId);
+    const sale = discounted(cashier);
+    sale.approvals = [offlineApproval(elsewhere, sale.id, 'discount_above_limit', { deviceId: cashier.client.deviceId })];
+    expectRefusedSale(await send(cashier, sale), 422, 'not_allowed', 'approval_invalid');
+    sale.approvals = [offlineApproval(elsewhere, sale.id, 'discount_above_limit')];
+    expectRefusedSale(await send(cashier, sale), 422, 'not_allowed', 'approval_invalid');
+    await nothingKept(sale.id);
+  });
+
+  test('only a manager or owner gets a device key', async () => {
+    for (const person of [team.cashier, team.stockKeeper, team.helper]) {
+      expectRefused(await person.client.post('/device-key'), 403, 'not_allowed');
+    }
+    expectRefused(await cashier.client.post('/device-key'), 403, 'not_allowed');
+    expectRefused(await new Client(cashier.client.deviceId).post('/device-key'), 401, 'not_signed_in');
+    const { rows } = await admin.query('select person_id from device_key where person_id = any($1)', [
+      [team.cashier, team.stockKeeper, team.helper].map((one) => one.me.person.id),
+    ]);
+    expect(rows).toEqual([]);
+  });
+
+  test('a cashier claiming to approve themselves offline is refused', async () => {
+    const sale = discounted(cashier);
+    sale.approvals = [offlineApproval(forgedKey(team.cashier.me.person.id, cashier.client.deviceId), sale.id, 'discount_above_limit')];
+    expectRefusedSale(await send(cashier, sale), 422, 'not_allowed', 'approval_invalid');
+    await nothingKept(sale.id);
+  });
+
+  test('an approver who is no longer a manager is refused, online and offline, with a real key', async () => {
+    const former = await addManager(team.owner);
+    const onTill = await signInOn(cashier.client.deviceId, former);
+    const key = await deviceKey(onTill);
+    const offline = discounted(cashier);
+    offline.approvals = [offlineApproval(key, offline.id, 'discount_above_limit')];
+    const online = discounted(cashier);
+    online.approvals = [await approve(cashier, online.id, 'discount_above_limit', former)];
+    const changed = await team.owner.client.put(`/people/${former.membershipId}/roles`, { roles: ['cashier'] });
+    expect(changed.status, JSON.stringify(changed.body)).toBe(200);
+    expectRefusedSale(await send(cashier, offline), 422, 'not_allowed', 'approval_invalid');
+    expectRefusedSale(await send(cashier, online), 422, 'not_allowed', 'approval_invalid');
+    await nothingKept(offline.id);
+    await nothingKept(online.id, { asked: true });
+  });
+
+  test('a manager cannot approve their own sale offline; an owner can', async () => {
+    const reference = `QK${randomUUID().slice(0, 8)}`;
+    const payments = [{ method: 'mobile_money' as const, amount: 35_500, reference }];
+    await sell(cashier, { lines: [{ product: big }], payments });
+    const managers = makeSale(manager, { lines: [{ product: big }], payments });
+    managers.approvals = [offlineApproval(await deviceKey(manager.client), managers.id, 'reference_used_before')];
+    expectRefusedSale(await send(manager, managers), 422, 'not_allowed', 'approval_invalid');
+    await nothingKept(managers.id);
+
+    const owners = makeSale(owner, { lines: [{ product: big }], payments });
+    owners.approvals = [offlineApproval(await deviceKey(owner.client), owners.id, 'reference_used_before')];
+    expect(await send(owner, owners)).toMatchObject({ status: 200, body: { flagged: true } });
   });
 });

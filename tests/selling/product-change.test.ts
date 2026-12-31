@@ -32,13 +32,37 @@ describe('variants', () => {
   test('a new variant is added with its price', async () => {
     const { product, small, large } = await sized();
     const extra = { id: randomUUID(), optionValues: { Size: '2 l' }, price: 3000 };
-    const answer = await team.stockKeeper.client.put<Product>(`/products/${product.id}`, {
+    const answer = await team.manager.client.put<Product>(`/products/${product.id}`, {
       variants: [{ id: small.id, optionValues: small.optionValues }, { id: large.id, optionValues: large.optionValues }, extra],
     });
     expect(answer.status, JSON.stringify(answer.body)).toBe(200);
     expect(answer.body.variants.map((one) => [one.id, one.optionValues, one.price])).toEqual([
       [small.id, small.optionValues, 1000], [large.id, large.optionValues, 1800], [extra.id, extra.optionValues, 3000],
     ]);
+  });
+
+  test('a stock keeper or helper cannot add a variant to a saved product: a new price needs change_price', async () => {
+    const { product, small, large } = await sized();
+    for (const person of [team.stockKeeper, team.helper]) {
+      const cheap = { id: randomUUID(), optionValues: { Size: '1 l cheap' }, price: 1 };
+      expectRefused(await person.client.put(`/products/${product.id}`, {
+        variants: [{ id: small.id, optionValues: small.optionValues }, { id: large.id, optionValues: large.optionValues }, cheap],
+      }), 403, 'not_allowed');
+      expect((await admin.query('select from variant where id = $1', [cheap.id])).rowCount).toBe(0);
+    }
+  });
+
+  test('a retired variant never comes back, not even for the owner', async () => {
+    const { product, small, large } = await sized();
+    expect((await team.owner.client.put(`/products/${product.id}`, { variants: [{ id: small.id, optionValues: small.optionValues }] })).status).toBe(200);
+    for (const person of [team.stockKeeper, team.owner]) {
+      const revive = await person.client.put(`/products/${product.id}`, {
+        variants: [{ id: small.id, optionValues: small.optionValues }, { id: large.id, optionValues: large.optionValues }],
+      });
+      expect([revive.status, revive.body]).toEqual([409, { code: 'invalid' }]);
+    }
+    const { rows } = await admin.query('select retired_at is not null as retired from variant where id = $1', [large.id]);
+    expect(rows).toEqual([{ retired: true }]);
   });
 
   test('a known variant keeps its price even if the change sends another', async () => {
@@ -115,9 +139,37 @@ describe('units', () => {
     expect((await prices(product.variants[0]!.id)).rows).toEqual([{ unit_id: unit.id, old_price: 26_000, new_price: 25_000 }]);
   });
 
+  test('a stock keeper or helper cannot add a unit, such as a cheap carton', async () => {
+    const { product, unit } = await boxed();
+    for (const person of [team.stockKeeper, team.helper]) {
+      const cheap = { id: randomUUID(), name: 'Carton cheap', contains: 24, price: 1 };
+      expectRefused(await person.client.put(`/products/${product.id}`, { units: [unit, cheap] }), 403, 'not_allowed');
+      expect((await admin.query('select from unit where id = $1', [cheap.id])).rowCount).toBe(0);
+    }
+    const added = await team.manager.client.put<Product>(`/products/${product.id}`, { units: [unit, { id: randomUUID(), name: 'Pack of 6', contains: 6, price: 7000 }] });
+    expect(added.status, JSON.stringify(added.body)).toBe(200);
+    expect((await prices(product.variants[0]!.id)).rows.map((one) => [one.old_price, one.new_price])).toContainEqual([null, 7000]);
+  });
+
+  test('a retired unit never comes back', async () => {
+    const { product, unit } = await boxed();
+    expect((await team.owner.client.put(`/products/${product.id}`, { units: [] })).status).toBe(200);
+    const revive = await team.owner.client.put(`/products/${product.id}`, { units: [unit] });
+    expect([revive.status, revive.body]).toEqual([409, { code: 'invalid' }]);
+  });
+
   test('a new size needs the right to change prices too, a new name does not', async () => {
     const { product, unit } = await boxed();
-    expectRefused(await team.stockKeeper.client.put(`/products/${product.id}`, { units: [{ ...unit, contains: 12 }] }), 403, 'not_allowed');
+    for (const person of [team.stockKeeper, team.helper]) {
+      expectRefused(await person.client.put(`/products/${product.id}`, { units: [{ ...unit, contains: 12 }] }), 403, 'not_allowed');
+    }
+    expect((await admin.query('select contains from unit where id = $1', [unit.id])).rows).toEqual([{ contains: 24 }]);
+    const resized = await team.manager.client.put<Product>(`/products/${product.id}`, { units: [{ ...unit, contains: 12 }] });
+    expect(resized.status).toBe(200);
+    const { rows } = await admin.query('select old_contains, new_contains from price_change where unit_id = $1 and old_contains is not null', [unit.id]);
+    expect(rows).toEqual([{ old_contains: 24, new_contains: 12 }]);
+    const renamedBack = await team.manager.client.put(`/products/${product.id}`, { units: [unit] });
+    expect(renamedBack.status).toBe(200);
     const renamed = await team.stockKeeper.client.put<Product>(`/products/${product.id}`, { units: [{ ...unit, name: 'Box' }] });
     expect(renamed.status, JSON.stringify(renamed.body)).toBe(200);
     expect(renamed.body.variants[0]!.units.map((one) => [one.name, one.contains, one.price])).toEqual([['Box', 24, 26_000]]);

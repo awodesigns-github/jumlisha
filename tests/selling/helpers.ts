@@ -1,5 +1,5 @@
-import { randomUUID } from 'node:crypto';
-import type { Approval, ApprovalAction, ApprovalToken, Me, PaymentMethod, Product, Sale, SaleLine, SignInResult, Till } from '@jumlisha/shared';
+import { createHmac, randomBytes, randomUUID } from 'node:crypto';
+import type { Approval, ApprovalAction, ApprovalToken, DeviceKey, Me, PaymentMethod, Product, Sale, SaleLine, SignInResult, Till } from '@jumlisha/shared';
 import { shareDiscount } from '@jumlisha/shared';
 import { expect } from 'vitest';
 import { type Answer, Client, type Person, admin, lastCode, signIn } from '../products/helpers.js';
@@ -200,6 +200,30 @@ export async function stored(saleId: string) {
   );
   const approvals = await admin.query('select * from approval where target_id = $1', [saleId]);
   return { sale: sale.rows, lines: lines.rows, payments: payments.rows, movements: movements.rows, approvals: approvals.rows };
+}
+
+/** The key a manager or owner signed in on this device gets for offline approvals here. */
+export async function deviceKey(by: Client): Promise<DeviceKey> {
+  const answer = await by.post<DeviceKey>('/device-key');
+  expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+  expect(answer.body.deviceId).toBe(by.deviceId);
+  return answer.body;
+}
+
+/** A key nobody was given, for forged approvals. */
+export const forgedKey = (personId: string, deviceId: string): DeviceKey => ({ personId, deviceId, key: randomBytes(32).toString('base64url') });
+
+/**
+ * An offline approval as the device signs it (packages/shared/src/sales.ts): hex HMAC-SHA256 with
+ * the approver's device key over `${id}|${saleId}|${action}|${approvedBy}|${deviceId}`. Written
+ * here from the contract, not taken from the app.
+ */
+export function offlineApproval(
+  key: DeviceKey, saleId: string, action: ApprovalAction,
+  { id = randomUUID(), approvedBy = key.personId, deviceId = key.deviceId }: { id?: string; approvedBy?: string; deviceId?: string } = {},
+): Approval {
+  const token = createHmac('sha256', Buffer.from(key.key, 'base64url')).update([id, saleId, action, approvedBy, deviceId].join('|')).digest('hex');
+  return { id, action, approvedBy, method: 'offline', token };
 }
 
 export type { Sale, SignInResult };

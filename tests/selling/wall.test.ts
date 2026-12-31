@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Product, ReferenceUse, Till } from '@jumlisha/shared';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import {
-  type Person, type Sale, type Seat, addProduct, admin, approve, cleanUp, expectRefused, expectRefusedSale, makeSale, makeTill,
+  type Person, type Sale, type Seat, addProduct, admin, approve, cleanUp, deviceKey, offlineApproval, expectRefused, expectRefusedSale, makeSale, makeTill,
   registerOwner, seat, sell, send, stored,
 } from './helpers.js';
 
@@ -109,9 +109,12 @@ describe('B cannot reach A', () => {
     const again = makeSale(atB, { lines: [{ product: itemB }], payments: [{ method: 'mobile_money', amount: 1000, reference }], id: saleB.id });
     again.approvals = [tokenA];
     expectRefusedSale(await send(atB, again), 422, 'not_allowed', 'approval_token');
-    // Nor as an offline approval by A's owner.
-    again.approvals = [{ id: randomUUID(), action: 'reference_used_before', approvedBy: a.me.person.id, method: 'offline' }];
-    expectRefusedSale(await send(atB, again), 422, 'invalid', 'approver_unknown');
+    // Nor as an offline approval by A's owner, signed with A's real key: for A's device, and as if for B's.
+    const keyA = await deviceKey(a.client);
+    again.approvals = [offlineApproval(keyA, saleB.id, 'reference_used_before')];
+    expectRefusedSale(await send(atB, again), 422, 'not_allowed', 'approval_invalid');
+    again.approvals = [offlineApproval(keyA, saleB.id, 'reference_used_before', { deviceId: b.client.deviceId })];
+    expectRefusedSale(await send(atB, again), 422, 'not_allowed', 'approval_invalid');
     expect((await stored(saleB.id)).sale).toEqual([]);
   });
 
