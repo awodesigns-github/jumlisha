@@ -175,7 +175,7 @@ test('a person in two businesses sees only the chosen one, also after a reload a
 
   // Sign out. The next person on this device sees no product of A or B.
   await page.goto('/');
-  await page.getByRole('button', { name: 'Sign out' }).click();
+  await page.getByRole('button', { name: 'Sign out', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
   const next = await registerOwner(`Test Duka C ${tag}`);
   await signIn(page, next.email, next.password);

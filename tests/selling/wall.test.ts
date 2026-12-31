@@ -65,10 +65,8 @@ describe('B cannot reach A', () => {
   test("a sale with the id of A's sale, line or payment is refused and A's stays as it was", async () => {
     const sameSale = { ...makeSale(atB, { lines: [{ product: itemB }] }), id: saleA.id };
     const answer = await send(atB, sameSale);
-    // Refused without saying whose it is. The reason is number_used today, which is misleading but
-    // tells B nothing (reported to the Lead).
-    expect(answer.status).toBe(409);
-    expect(answer.body).toMatchObject({ code: 'invalid' });
+    // Refused as an id used elsewhere, without saying whose it is.
+    expectRefusedSale(answer, 409, 'invalid', 'id_used');
     const sameLine = makeSale(atB, { lines: [{ product: itemB }] });
     sameLine.lines[0]!.id = saleA.lines[0]!.id;
     expect((await send(atB, sameLine)).status).toBe(409);
