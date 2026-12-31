@@ -861,6 +861,8 @@ export const sw: Text = {
     credit: 'Imelipwa na marejesho',
     moneyBack: 'Pesa iliyorudishwa',
     toPay: 'Kulipa',
+    // Phase 5 fix round. Needs a native speaker's check.
+    tin: 'TIN {n}',
   },
   till: {
     title: 'Fanya kifaa hiki kuwa kaunta',
@@ -980,6 +982,8 @@ export const sw: Text = {
     latest: 'Mabadiliko ya karibuni',
     noChanges: 'Hakuna mabadiliko bado.',
     changesOffline: 'Mabadiliko ya karibuni yanahitaji intaneti. Idadi iliyobaki ni ya kifaa hiki.',
+    // Phase 5 fix round. Needs a native speaker's check.
+    byReason: 'Siku {days} zilizopita, kwa sababu',
     edit: 'Hariri',
     correct: 'Rekebisha idadi',
     pick: 'Chagua bidhaa kuona mabadiliko yake.',
@@ -1100,6 +1104,24 @@ export const sw: Text = {
     itemsExtra: 'Zilizozidi',
     worth: 'Thamani, kwa bei ya kuuza',
     acceptedNote: 'Idadi imerekebishwa. Kila tofauti iko kwenye mabadiliko ya bidhaa kama hesabu.',
+    // Phase 5 fix round. Needs a native speaker's check.
+    why: 'Kwa nini?',
+    whyFor: 'Kwa nini {name} ina tofauti?',
+    reasons: {
+      damaged: 'Imeharibika',
+      expired: 'Imeisha muda',
+      stolen: 'Imeibiwa',
+      not_recorded: 'Haikurekodiwa',
+      miscounted_before: 'Ilihesabiwa vibaya awali',
+      other: 'Nyingine',
+    },
+    whyOther: 'Nini kilitokea?',
+    whySave: 'Hifadhi sababu',
+    whySaved: 'Sababu zimehifadhiwa',
+    whyNeeded: 'Chagua sababu kwa kila tofauti, na andika kilichotokea kwa “Nyingine”.',
+    whyOffline: 'Kuhifadhi sababu kunahitaji intaneti. Jaribu tena ikirudi.',
+    whyGiven: 'Mtu tayari ametoa sababu nyingine kwa hesabu hii.',
+    whyFailed: 'Sababu hazikuweza kuhifadhiwa. Jaribu tena.',
     done: 'Imekamilika',
     again: 'Hesabu tena',
     othersTitle: 'Tofauti nyingine huenda si za kweli',
@@ -1400,6 +1422,16 @@ export const sw: Text = {
     doneNoMoney: 'Marejesho yamehifadhiwa',
     doneHint: 'Marejesho yamehifadhiwa kwenye kifaa hiki na yanatumwa pamoja na mauzo.',
     backToSell: 'Rudi kuuza',
+    // Phase 5 fix round. Needs a native speaker's check.
+    sameWay: 'Pesa inarudi kwa njia ileile mauzo yalivyolipwa.',
+    splitBack: 'Hakuna njia moja inayoweza kurudisha yote. Gawanya, kila njia hadi kilicholipwa kwa njia hiyo.',
+    byMethod: '{method}, hadi {most}',
+    referenceOf: 'Namba ya muamala wa {method}',
+    refundAmount: 'Andika shilingi kamili kwa kila njia.',
+    refundNotEqual: 'Sehemu zote lazima zifike {amount}.',
+    refundMethod: 'Hiyo ni zaidi ya kilicholipwa kwa njia hiyo.',
+    nothingBackTitle: 'Hakuna zaidi kinachoweza kurudi',
+    nothingBackDetail: 'Pesa yote ya mauzo haya imesharudishwa.',
   },
   // Phase 5. Needs a native speaker's check.
   cash: {
@@ -1460,6 +1492,11 @@ export const sw: Text = {
     closedDetail: 'Imehifadhiwa kwenye kifaa hiki na inatumwa pamoja na mauzo. Zamu mpya inaweza kuanza.',
     newShift: 'Anza zamu mpya',
     closeFailed: 'Kaunta haikuweza kufungwa kwenye kifaa hiki. Jaribu tena.',
+    // Phase 5 fix round. Needs a native speaker's check.
+    strandedBack: 'Kaunta ya {name}',
+    strandedIntro: '{name}, imehesabiwa {date} na {person}. Kifaa kiliondolewa, kwa hiyo mmiliki anafunga kaunta yake.',
+    strandedOffline: 'Kuhesabu kaunta ya kifaa kilichoondolewa kunahitaji intaneti.',
+    strandedCounted: 'Kaunta hii imeshahesabiwa kwa namba nyingine.',
   },
   // Phase 5. Needs a native speaker's check.
   today: {
@@ -1503,6 +1540,22 @@ export const sw: Text = {
     needsInternet: 'Leo inahitaji intaneti',
     needsInternetDetail: 'Unganisha ili uone siku ya duka. Kuuza kunafanya kazi bila intaneti.',
     failed: 'Siku haikuweza kusomwa. Jaribu tena.',
+    // Phase 5 fix round. Needs a native speaker's check.
+    sellingMost: 'Zinazouzwa zaidi',
+    soldCount: '{count} zimeuzwa',
+    notMoving: 'Hazitoki',
+    noSaleFor: 'Hazijauzwa kwa siku {days}',
+    neverSold: 'Bado haijauzwa',
+    leftCount: '{count} zimebaki',
+    markSeen: 'Weka kama imeonekana',
+    markChecked: 'Weka kama imekaguliwa',
+    markedSeen: 'Imewekwa kama imeonekana',
+    markedChecked: 'Imewekwa kama imekaguliwa',
+    seenBy: 'Imeonekana na {name}, {time}',
+    checkedBy: 'Imekaguliwa na {name}, {time}',
+    seenTitle: 'Zilizoonekana tayari',
+    showSeen: 'Onyesha zilizoonekana',
+    hideSeen: 'Ficha zilizoonekana',
   },
   // Phase 5. Needs a native speaker's check.
   sales: {
@@ -1579,6 +1632,14 @@ export const sw: Text = {
     keep: 'Kiache',
     removed: '{name} kimeondolewa',
     none: 'Hakuna kifaa kingine kinachofikia biashara.',
+    // Phase 5 fix round. Needs a native speaker's check.
+    removeAnyway: 'Kiondoe hata hivyo',
+    openShiftTitle: 'Kaunta yake bado iko wazi',
+    openShiftDetail: 'Pesa ya kaunta hiyo bado haijahesabiwa. Kiondoe hata hivyo, kisha hesabu na ufunge kaunta hapa.',
+    strandedTitle: 'Hesabu na ufunge kaunta ya {name}',
+    strandedDetail: 'Hesabu pesa iliyomo sasa. Ni wewe tu unayeweza, na inarekodiwa.',
+    strandedButton: 'Hesabu kaunta yake',
+    strandedButtonN: 'Hesabu zamu yake {n}',
   },
   // Phase 5. Needs a native speaker's check.
   download: {
@@ -1588,6 +1649,20 @@ export const sw: Text = {
     button: 'Pakua kila kitu',
     note: 'Mmiliki tu ndiye anayeweza kupakua. Kila upakuaji unarekodiwa.',
     needsInternet: 'Kupakua kunahitaji intaneti.',
+    // Phase 5 fix round. Needs a native speaker's check.
+    oneFile: 'Faili moja moja',
+    excel: 'Excel',
+    files: {
+      products: { title: 'Bidhaa na bei', detail: 'Pamoja na aina na makundi' },
+      stock: { title: 'Idadi', detail: 'Kilichobaki kwa kila bidhaa' },
+      sales: { title: 'Mauzo', detail: 'Kila mauzo, na jumla yake' },
+      'sale-lines': { title: 'Bidhaa zilizouzwa', detail: 'Kila bidhaa ya kila mauzo' },
+      payments: { title: 'Malipo', detail: 'Jinsi kila mauzo yalivyolipwa' },
+      returns: { title: 'Marejesho', detail: 'Kilichorudi, na pesa' },
+      shifts: { title: 'Zamu', detail: 'Kila kaunta, imehesabiwa na kufungwa' },
+      'cash-movements': { title: 'Pesa ndani na nje', detail: 'Pesa iliyowekwa au kutolewa kwenye kaunta' },
+      people: { title: 'Watu', detail: 'Majina na majukumu, bila nywila' },
+    },
   },
   // Phase 5. Needs a native speaker's check.
   look: {

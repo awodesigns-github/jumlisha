@@ -27,6 +27,7 @@ export function slipWordsOf(t: Text, language: 'en' | 'sw'): SlipWords {
     kg: t.slip.kg,
     litre: t.slip.litre,
     locale: language === 'sw' ? 'sw-TZ' : 'en-TZ',
+    tin: t.slip.tin,
   };
 }
 

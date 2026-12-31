@@ -3,11 +3,12 @@
  * itself, so it works without internet and selling can go on. The system's number is shown only after
  * the count is accepted, from the server's answer (phase 4, decision 2).
  */
-import { can, formatShillings, readBarcode, type CountResult, type CurrentBusiness, type Me, type Product, type Variant } from '@jumlisha/shared';
+import { can, COUNT_REASONS, formatShillings, readBarcode, type CountReason, type CountResult, type CurrentBusiness, type Me, type Product, type Variant } from '@jumlisha/shared';
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
 import { Virtuoso } from 'react-virtuoso';
 import { Button } from '../ui/button';
+import { Chips } from '../ui/chips';
 import { cn } from '../ui/cn';
 import { Sheet } from '../ui/dialog';
 import { TextField } from '../ui/field';
@@ -26,6 +27,7 @@ import { problemText } from './barcode';
 import { SignedIn } from './home';
 import { ItemFinder, type Picked } from './item-finder';
 import { NotAllowed } from './not-allowed';
+import { api, asFailure } from './api';
 import { shellOf, spacedCode } from './product-parts';
 import { useCategories, useProducts } from './products-data';
 import { OnlineLabel } from './sell-parts';
@@ -151,6 +153,7 @@ function Counting({ me, current }: { me: Me; current: CurrentBusiness }) {
       <>
         <CountResultView
           t={t}
+          countId={id}
           shelfName={shelfName}
           result={accepted}
           byVariant={byVariant}
@@ -295,8 +298,9 @@ function CountSheet({ item, line, onClose, onSave }: { item: Item; line: Counted
 }
 
 /** 7.5: what differed, after accepting. Items counted the same are one line. */
-function CountResultView({ t, shelfName, result, byVariant, othersWaiting, shell, onDone, onAgain }: {
+function CountResultView({ t, countId, shelfName, result, byVariant, othersWaiting, shell, onDone, onAgain }: {
   t: Text;
+  countId: string;
   shelfName: string | null;
   result: CountResult;
   byVariant: Map<string, Item>;
@@ -366,7 +370,72 @@ function CountResultView({ t, shelfName, result, byVariant, othersWaiting, shell
           <SumRow label={<span className={worth < 0 ? 'text-problem-text' : undefined}>{t.count.worth}</span>} amount={<span className={worth < 0 ? 'text-problem-text' : undefined}>{signed(formatShillings(worth), worth)}</span>} result />
         </Sum>
       )}
+      {differ.length > 0 && <Whys t={t} countId={countId} lines={differ} nameOf={(variantId) => {
+        const item = byVariant.get(variantId);
+        return item ? itemName(item.product, item.variant) : '…';
+      }} />}
       <p className="type-small text-muted-foreground">{t.count.acceptedNote}</p>
     </AppScreen>
+  );
+}
+
+/**
+ * 7.5 "Why?": asked only once the count is accepted, so the expected number never steers the count.
+ * Accepting needed the internet, so this is sent straight away; the server keeps the first answer.
+ */
+function Whys({ t, countId, lines, nameOf }: { t: Text; countId: string; lines: CountResult['lines']; nameOf: (variantId: string) => string }) {
+  const [reasons, setReasons] = useState<Record<string, CountReason | ''>>({});
+  const [notes, setNotes] = useState<Record<string, string>>({});
+  const [problem, setProblem] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const options = COUNT_REASONS.map((value) => ({ value, label: t.count.reasons[value] }));
+
+  const save = async () => {
+    const given = lines.map((line) => ({ variantId: line.variantId, reason: reasons[line.variantId] ?? '', note: (notes[line.variantId] ?? '').trim() || null }));
+    if (given.some((one) => one.reason === '' || (one.reason === 'other' && !one.note))) {
+      setProblem(t.count.whyNeeded);
+      return;
+    }
+    setBusy(true);
+    setProblem(null);
+    try {
+      await api.countReasons(countId, { lines: given.map((one) => ({ ...one, reason: one.reason as CountReason })) });
+      setSaved(true);
+      say(t.count.whySaved);
+    } catch (error) {
+      const failure = asFailure(error);
+      setProblem(failure.code === 'offline' ? t.count.whyOffline : failure.reason === 'reason_given' ? t.count.whyGiven : t.count.whyFailed);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="flex flex-col gap-16">
+      {lines.map((line) => (
+        <div key={line.variantId} className="flex flex-col gap-8">
+          <p className="type-strong text-foreground">{lines.length === 1 ? t.count.why : fill(t.count.whyFor, { name: nameOf(line.variantId) })}</p>
+          <Chips
+            label={fill(t.count.whyFor, { name: nameOf(line.variantId) })}
+            options={options}
+            // Nothing chosen yet matches no option.
+            value={(reasons[line.variantId] ?? '') as CountReason}
+            onChange={(value) => !saved && setReasons({ ...reasons, [line.variantId]: value })}
+          />
+          {reasons[line.variantId] === 'other' && (
+            <TextField label={t.count.whyOther} maxLength={200} disabled={saved} value={notes[line.variantId] ?? ''} onChange={(event) => setNotes({ ...notes, [line.variantId]: event.target.value })} />
+          )}
+        </div>
+      ))}
+      {problem && <Notice tone="problem" title={problem} />}
+      {saved ? (
+        <Notice tone="paid" title={t.count.whySaved} />
+      ) : (
+        <Button variant="secondary" className="self-start" disabled={busy} onClick={() => void save()}>
+          {t.count.whySave}
+        </Button>
+      )}
+    </div>
   );
 }

@@ -241,7 +241,16 @@ export function CardList({ children, className, label }: { children: ReactNode; 
 }
 
 /** Figma "List row" (6:296). Products, deliveries, sales and settings all use this row. */
-export function CardRow({ title, detail, end, icon, onClick, className }: { title: ReactNode; detail?: ReactNode; end?: ReactNode; icon?: ReactNode; onClick?: () => void; className?: string }) {
+export function CardRow({ title, detail, end, icon, onClick, download, className }: {
+  title: ReactNode;
+  detail?: ReactNode;
+  end?: ReactNode;
+  icon?: ReactNode;
+  onClick?: () => void;
+  /** A plain download link instead of a button, as the files on 9.8. */
+  download?: string;
+  className?: string;
+}) {
   const body = (
     <>
       {icon && <span className="shrink-0 text-foreground">{icon}</span>}
@@ -254,7 +263,11 @@ export function CardRow({ title, detail, end, icon, onClick, className }: { titl
   );
   return (
     <li className={className}>
-      {onClick ? (
+      {download ? (
+        <a href={download} download className="flex min-h-row w-full items-center gap-12 px-16 py-12 text-left active:bg-muted">
+          {body}
+        </a>
+      ) : onClick ? (
         <button type="button" onClick={onClick} className="flex min-h-row w-full items-center gap-12 px-16 py-12 text-left active:bg-muted">
           {body}
         </button>

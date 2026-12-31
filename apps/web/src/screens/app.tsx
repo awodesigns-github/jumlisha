@@ -3,7 +3,7 @@ import { TextProvider } from '../ui/text';
 import { Toaster } from '../ui/toast';
 import { BarcodeScreen } from './barcode';
 import { CategoriesScreen } from './categories';
-import { CloseScreen } from './close';
+import { CloseScreen, StrandedCloseScreen } from './close';
 import { CountScreen } from './count';
 import { DeliveryScreen } from './delivery';
 import { ForgotScreen } from './forgot';
@@ -69,6 +69,7 @@ const router = createBrowserRouter(
         { path: '/switch', element: <SwitchScreen /> },
         { path: '/returns/new', element: <ReturnsScreen /> },
         { path: '/shift/close', element: <CloseScreen /> },
+        { path: '/today/till/:shiftId', element: <StrandedCloseScreen /> },
         { path: '/today', element: <TodayScreen /> },
         { path: '/sales', element: <SalesScreen /> },
         { path: '/sales/:id', element: <SaleDetailScreen /> },

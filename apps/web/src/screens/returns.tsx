@@ -7,7 +7,7 @@ import { PatternBand } from '../ui/brand';
 import { Chips } from '../ui/chips';
 import { cn } from '../ui/cn';
 import { useWide } from '../ui/dialog';
-import { Input, SearchField, TextField } from '../ui/field';
+import { Input, readWhole, SearchField, TextField } from '../ui/field';
 import { Badge, Notice } from '../ui/notice';
 import { CardList, CardRow } from '../ui/screen';
 import { PayButton, Stepper } from '../ui/sell';
@@ -18,8 +18,8 @@ import { say } from '../ui/toast';
 import { printSlip, returnSlipOf, shareSlip, type ReturnSlipData } from '../devices/slip';
 import { useScanner } from '../devices/scanner';
 import {
-  askReturnApproval, beginSwap, findSales, finishReturn, newReturn, returnTotalOf, setReturnLine, setReturnReason,
-  type ReturnableLine, type ReturnDraft, type SaleQuery, type SaleToReturn,
+  askReturnApproval, beginSwap, defaultRefunds, findSales, finishReturn, newReturn, refundChoices, refundProblem, returnTotalOf, setReturnLine,
+  setReturnReason, type RefundInput, type RefundProblem, type ReturnableLine, type ReturnDraft, type SaleQuery, type SaleToReturn,
 } from '../offline/day-store';
 import { SaleStoreError, useSaleStore, type SaleSnapshot } from '../offline/sale-store';
 import { normalReference } from '../offline/sale-math';
@@ -420,20 +420,55 @@ function Choose({ sale, start, onBack, onRefund }: { sale: SaleSnapshot; start: 
 const METHODS: readonly PaymentMethod[] = PAYMENT_METHODS;
 
 /** 5.4: how the money goes back, a manager or owner signs, then it is saved. */
+/**
+ * Back the way the sale was paid: each method up to what was paid with it, less earlier refunds
+ * (refundChoices). One method when one can cover it all; otherwise the money is shared out.
+ */
 function Refund({ sale, ret, onBack, onDone }: { sale: SaleSnapshot; ret: ReturnDraft; onBack: () => void; onDone: (finished: Awaited<ReturnType<typeof finishReturn>>) => void }) {
   const { t } = useText();
-  const [method, setMethod] = useState<PaymentMethod>('cash');
-  const [reference, setReference] = useState('');
+  const value = returnTotalOf(ret);
+  // Null for a sale found only on the server: its methods are not known here, and the server checks them.
+  const choices = useMemo(() => refundChoices(ret.sale, value) ?? METHODS.map((method) => ({ method, most: value })), [ret.sale, value]);
+  const whole = choices.filter((one) => one.most >= value);
+  const split = value > 0 && whole.length === 0;
+  const [method, setMethod] = useState<PaymentMethod>(() => defaultRefunds(ret.sale, value)?.[0]?.method ?? whole[0]?.method ?? 'cash');
+  // When no one method covers it: what goes back by each, filled from the first.
+  const [parts, setParts] = useState<Partial<Record<PaymentMethod, string>>>(() => {
+    let left = value;
+    const next: Partial<Record<PaymentMethod, string>> = {};
+    for (const one of choices) {
+      const take = Math.min(left, one.most);
+      next[one.method] = take > 0 ? String(take) : '';
+      left -= take;
+    }
+    return next;
+  });
+  const [references, setReferences] = useState<Partial<Record<PaymentMethod, string>>>({});
   const [asking, setAsking] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const value = returnTotalOf(ret);
+
+  const refunds: RefundInput[] =
+    value === 0
+      ? []
+      : split
+        ? choices
+            .map((one) => ({ method: one.method, amount: readWhole(parts[one.method] ?? '') ?? 0, reference: one.method === 'cash' ? null : (references[one.method] ?? '') }))
+            .filter((one) => one.amount > 0)
+        : [{ method, amount: value, reference: method === 'cash' ? null : (references[method] ?? '') }];
+  const problems: Record<RefundProblem, string> = {
+    amount: t.returns.refundAmount,
+    not_equal: fill(t.returns.refundNotEqual, { amount: formatShillings(value) }),
+    reference_needed: t.returns.referenceNeeded,
+    too_many: t.returns.refundAmount,
+    method: t.returns.refundMethod,
+  };
 
   const finish = async (approved: ReturnDraft) => {
     setBusy(true);
     setProblem(null);
     try {
-      onDone(await finishReturn(approved, { refunds: value > 0 ? [{ method, amount: value, reference: method === 'cash' ? null : reference }] : [] }));
+      onDone(await finishReturn(approved, { refunds }));
     } catch (error) {
       const code = error instanceof SaleStoreError ? error.code : null;
       setProblem(code === 'changed' ? t.returns.changed : code === 'counted' ? t.returns.counted : code === 'no_shift' ? t.returns.noShift : t.returns.saveFailed);
@@ -443,24 +478,58 @@ function Refund({ sale, ret, onBack, onDone }: { sale: SaleSnapshot; ret: Return
   };
 
   const go = () => {
-    if (method !== 'cash' && !normalReference(reference)) {
-      setProblem(t.returns.referenceNeeded);
+    const wrong = value === 0 ? null : refundProblem(refunds, value, normalReference, ret.sale.refundable);
+    if (wrong) {
+      setProblem(problems[wrong]);
       return;
     }
     if (value === 0) void finish(ret);
     else setAsking(true);
   };
 
+  const referenceField = (one: PaymentMethod) =>
+    one !== 'cash' && (
+      <TextField
+        label={fill(t.returns.referenceOf, { method: t.pay.methods[one].toLowerCase() })}
+        autoCapitalize="characters"
+        autoComplete="off"
+        value={references[one] ?? ''}
+        onChange={(event) => setReferences({ ...references, [one]: event.target.value })}
+      />
+    );
+
   const panel = (
     <div className="flex flex-1 flex-col gap-20">
-      <div className="flex flex-col gap-12">
-        <p className="type-strong">{t.returns.howBack}</p>
-        <Chips label={t.returns.howBack} value={method} onChange={setMethod} options={METHODS.map((one) => ({ value: one, label: t.pay.methods[one] }))} />
-        {method !== 'cash' && <TextField label={t.returns.reference} autoCapitalize="characters" autoComplete="off" value={reference} onChange={(event) => setReference(event.target.value)} />}
-      </div>
+      {value > 0 && choices.length === 0 && <Notice tone="problem" title={t.returns.nothingBackTitle} detail={t.returns.nothingBackDetail} />}
+      {value > 0 && !split && whole.length > 0 && (
+        <div className="flex flex-col gap-12">
+          <p className="type-strong">{t.returns.howBack}</p>
+          <Chips label={t.returns.howBack} value={method} onChange={setMethod} options={whole.map((one) => ({ value: one.method, label: t.pay.methods[one.method] }))} />
+          {ret.sale.refundable && <p className="type-small text-muted-foreground">{t.returns.sameWay}</p>}
+          {referenceField(method)}
+        </div>
+      )}
+      {split && choices.length > 0 && (
+        <div className="flex flex-col gap-12">
+          <p className="type-strong">{t.returns.howBack}</p>
+          <p className="type-small text-muted-foreground">{t.returns.splitBack}</p>
+          {choices.map((one) => (
+            <div key={one.method} className="flex flex-col gap-8">
+              <TextField
+                label={fill(t.returns.byMethod, { method: t.pay.methods[one.method], most: formatShillings(one.most) })}
+                inputMode="numeric"
+                autoComplete="off"
+                value={parts[one.method] ?? ''}
+                onChange={(event) => setParts({ ...parts, [one.method]: event.target.value.replace(/[^\d]/g, '').slice(0, 9) })}
+              />
+              {(readWhole(parts[one.method] ?? '') ?? 0) > 0 && referenceField(one.method)}
+            </div>
+          ))}
+        </div>
+      )}
       <div className="mt-auto flex flex-col gap-12">
         {problem && <Notice tone="problem" title={problem} />}
-        <Button variant="primary" wide disabled={busy} onClick={go}>
+        <Button variant="primary" wide disabled={busy || (value > 0 && choices.length === 0)} onClick={go}>
           {value === 0 ? t.common.save : t.returns.approveButton}
         </Button>
         <Button variant="secondary" wide onClick={onBack}>
@@ -477,7 +546,14 @@ function Refund({ sale, ret, onBack, onDone }: { sale: SaleSnapshot; ret: Return
           const line = ret.sale.lines.find((each) => each.id === one.saleLineId)!;
           return <SumRow key={one.saleLineId} label={`${line.nameAtSale}, ${ret.reason.toLowerCase()}`} amount={formatShillings(one.value)} />;
         })}
-        <SumRow label={fill(t.returns.giveBackIn, { method: t.pay.methods[method].toLowerCase() })} amount={formatShillings(value)} result />
+        {split ? (
+          refunds.map((one) => <SumRow key={one.method} label={fill(t.returns.giveBackIn, { method: t.pay.methods[one.method].toLowerCase() })} amount={formatShillings(one.amount)} />)
+        ) : null}
+        <SumRow
+          label={split ? t.returns.giveBack : fill(t.returns.giveBackIn, { method: t.pay.methods[method].toLowerCase() })}
+          amount={formatShillings(value)}
+          result
+        />
       </Sum>
       <Notice title={t.returns.firstSaleTitle} detail={t.returns.firstSaleDetail} icon={<Lock size={24} aria-hidden />} />
       <ApproveSheet

@@ -1,4 +1,4 @@
-import { can, type BusinessDetails, type CurrentBusiness, type DeviceRow, type HowItLooks, type Me } from '@jumlisha/shared';
+import { can, EXPORT_FILES, type BusinessDetails, type CurrentBusiness, type DeviceRow, type HowItLooks, type Me } from '@jumlisha/shared';
 import { Download, Lock, LogOut, MonitorSmartphone, Store, SunMoon, UserRound, Users } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
@@ -12,7 +12,7 @@ import { fill, useText } from '../ui/text';
 import { currentLook, keepLook } from '../ui/theme';
 import { say } from '../ui/toast';
 import { useOnline } from '../offline/server';
-import { api } from './api';
+import { api, asFailure } from './api';
 import { shopDayTime, useLate } from './day-parts';
 import { SignedIn } from './home';
 import { NotAllowed } from './not-allowed';
@@ -158,6 +158,10 @@ function Devices({ me, current }: { me: Me; current: CurrentBusiness }) {
   const { t, language } = useText();
   const [devices, setDevices] = useState<DeviceRow[] | null>(null);
   const [removing, setRemoving] = useState<DeviceRow | null>(null);
+  // Its till's shifts not closed yet: the owner confirms, then counts and closes them here.
+  const [openShifts, setOpenShifts] = useState<string[] | null>(null);
+  const [stranded, setStranded] = useState<{ name: string; shiftIds: string[] } | null>(null);
+  const navigate = useNavigate();
   const read = useAction();
   const remove = useAction();
   const late = useLate(devices === null && !read.failure);
@@ -177,6 +181,16 @@ function Devices({ me, current }: { me: Me; current: CurrentBusiness }) {
           </>
         )}
         {devices === null && !read.failure && late && <p className="type-body text-muted-foreground">{t.common.loadingSlow}</p>}
+        {stranded && (
+          <div className="flex flex-col gap-12">
+            <Notice tone="attention" title={fill(t.devices.strandedTitle, { name: stranded.name })} detail={t.devices.strandedDetail} />
+            {stranded.shiftIds.map((shiftId, i) => (
+              <Button key={shiftId} variant="primary" className="self-start" onClick={() => void navigate(`/today/till/${shiftId}`, { state: { name: stranded.name } })}>
+                {stranded.shiftIds.length === 1 ? t.devices.strandedButton : fill(t.devices.strandedButtonN, { n: i + 1 })}
+              </Button>
+            ))}
+          </div>
+        )}
         {devices && devices.length === 0 && <p className="type-body text-muted-foreground">{t.devices.none}</p>}
         {devices && devices.length > 0 && (
           <CardList label={t.devices.title}>
@@ -205,6 +219,7 @@ function Devices({ me, current }: { me: Me; current: CurrentBusiness }) {
         onOpenChange={(next) => {
           if (!next) {
             setRemoving(null);
+            setOpenShifts(null);
             remove.setFailure(null);
           }
         }}
@@ -219,22 +234,41 @@ function Devices({ me, current }: { me: Me; current: CurrentBusiness }) {
               onClick={() =>
                 removing &&
                 void remove.run(async () => {
-                  await api.removeDevice(removing.id);
+                  try {
+                    await api.removeDevice(removing.id, openShifts !== null);
+                  } catch (error) {
+                    const failure = asFailure(error);
+                    if (failure.status === 409 && failure.reason === 'open_shift') {
+                      setOpenShifts(failure.shiftIds ?? []);
+                      return;
+                    }
+                    throw error;
+                  }
                   say(fill(t.devices.removed, { name: nameOf(removing) }));
                   setDevices((now) => (now ?? []).filter((one) => one.id !== removing.id));
+                  if (openShifts?.length) setStranded({ name: nameOf(removing), shiftIds: openShifts });
                   setRemoving(null);
+                  setOpenShifts(null);
                 })
               }
             >
-              {t.devices.remove}
+              {openShifts !== null ? t.devices.removeAnyway : t.devices.remove}
             </Button>
-            <Button variant="secondary" wide onClick={() => setRemoving(null)}>
+            <Button
+              variant="secondary"
+              wide
+              onClick={() => {
+                setRemoving(null);
+                setOpenShifts(null);
+              }}
+            >
               {t.devices.keep}
             </Button>
           </>
         }
       >
         <ErrorNotice failure={remove.failure} />
+        {openShifts !== null && <Notice tone="problem" title={t.devices.openShiftTitle} detail={t.devices.openShiftDetail} />}
         <Notice tone="attention" title={t.devices.lostTitle} detail={t.devices.lostDetail} />
         {removing?.lastSaleAt && <p className="type-small text-muted-foreground">{fill(t.devices.lastSale, { time: shopDayTime(removing.lastSaleAt, language) })}</p>}
       </Sheet>
@@ -255,6 +289,22 @@ function DownloadView({ me, current }: { me: Me; current: CurrentBusiness }) {
     <AppScreen title={t.download.title} back="/more" {...shellOf(me, current)}>
       <div className="flex w-full flex-col gap-16 lg:max-w-[560px]">
         {!online && <Notice tone="attention" title={t.download.needsInternet} />}
+        <CardList label={t.download.oneFile}>
+          {EXPORT_FILES.map((file) => (
+            <CardRow
+              key={file}
+              title={t.download.files[file].title}
+              detail={t.download.files[file].detail}
+              download={api.fileAddress(file)}
+              end={
+                <>
+                  <span className="type-strong shrink-0 text-foreground">{t.download.excel}</span>
+                  <RowArrow />
+                </>
+              }
+            />
+          ))}
+        </CardList>
         <CardList>
           <CardRow icon={<Download size={24} aria-hidden />} title={t.download.everything} detail={t.download.everythingDetail} />
         </CardList>

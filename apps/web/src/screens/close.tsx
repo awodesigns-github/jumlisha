@@ -1,7 +1,7 @@
-import { can, DENOMINATIONS, formatShillings, type CashMovement, type CurrentBusiness, type Me } from '@jumlisha/shared';
+import { can, DENOMINATIONS, formatShillings, type Approval, type CashMovement, type CurrentBusiness, type Me, type ShiftCounted } from '@jumlisha/shared';
 import { ArrowLeft, Lock } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router';
+import { useLocation, useNavigate, useParams } from 'react-router';
 import { Button, IconButton } from '../ui/button';
 import { PatternBand } from '../ui/brand';
 import { Chips } from '../ui/chips';
@@ -17,7 +17,8 @@ import { say } from '../ui/toast';
 import {
   askCloseApproval, cashOfShift, closeShift, recordCash, saveCount, subscribeDay, useClosing, type Counted,
 } from '../offline/day-store';
-import { SaleStoreError, useSaleStore, type SaleSnapshot } from '../offline/sale-store';
+import { SaleStoreError, useSaleStore, type ApprovalResult, type SaleSnapshot } from '../offline/sale-store';
+import { api, asFailure } from './api';
 import { DarkRow, DarkSum, shopClock, shopDayTime, signed } from './day-parts';
 import { SignedIn } from './home';
 import { NotAllowed } from './not-allowed';
@@ -36,7 +37,7 @@ function CloseGate({ me, current }: { me: Me; current: CurrentBusiness }) {
   if (!sale.ready || sale.businessId !== current.id || (closing === null && !problem)) return <div className="min-h-dvh bg-background" />;
   if (problem || !closing || closing.state === 'no_shift') return <NoShift problem={problem} onRetry={reload} />;
   // Nothing about what is expected is known before the count is saved: the count screen gets no amount.
-  if (closing.state === 'not_counted') return <Count sale={sale} />;
+  if (closing.state === 'not_counted') return <DeviceCount sale={sale} />;
   return <Summary me={me} sale={sale} counted={closing} onClosed={setClosed} />;
 }
 
@@ -87,16 +88,49 @@ function Frame({ back, onBack, waiting, children, end }: { back: string; onBack:
 type Note = (typeof DENOMINATIONS)[number];
 const COIN_BELOW = 1000;
 
-/** 6.2, 6.5 and 6.7: count by note. The count is saved first; only then is anything compared. */
-function Count({ sale }: { sale: SaleSnapshot }) {
+type ByNote = { note: Note; count: number }[];
+
+/** This till's own count: saved on the device first (day-store), then compared. */
+function DeviceCount({ sale }: { sale: SaleSnapshot }) {
   const { t } = useText();
   const navigate = useNavigate();
+  const [cash, setCash] = useState(false);
+  return (
+    <>
+      <Count
+        back={t.closeDay.back}
+        onBack={() => void navigate('/sell')}
+        end={
+          <Button variant="secondary" onClick={() => setCash(true)}>
+            {t.sell.cashRow}
+          </Button>
+        }
+        onCompare={async (byNote) => {
+          try {
+            // useClosing reads again once the count is saved and shows the summary.
+            await saveCount(byNote);
+            return null;
+          } catch (error) {
+            return error instanceof SaleStoreError && error.code === 'counted' ? t.cash.counted : t.closeDay.saveFailed;
+          }
+        }}
+      />
+      <CashSheet open={cash} onClose={() => setCash(false)} tillNumber={sale.till?.number ?? 1} />
+    </>
+  );
+}
+
+/**
+ * 6.2, 6.5 and 6.7: count by note. The count is saved first; only then is anything compared.
+ * `onCompare` saves it and answers what went wrong, or null.
+ */
+function Count({ back, onBack, end, onCompare }: { back: string; onBack: () => void; end?: React.ReactNode; onCompare: (byNote: ByNote) => Promise<string | null> }) {
+  const { t } = useText();
   const wide = useWide();
   const [typed, setTyped] = useState<Partial<Record<Note, string>>>({});
   const [focus, setFocus] = useState<Note>(DENOMINATIONS[0]);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
-  const [cash, setCash] = useState(false);
 
   const count = (note: Note) => readWhole(typed[note] ?? '') ?? 0;
   const total = DENOMINATIONS.reduce((sum, note) => sum + note * count(note), 0);
@@ -108,11 +142,9 @@ function Count({ sale }: { sale: SaleSnapshot }) {
     if (busy) return;
     setBusy(true);
     setFailed(null);
-    try {
-      // useClosing reads again once the count is saved and shows the summary.
-      await saveCount(DENOMINATIONS.map((note) => ({ note, count: count(note) })));
-    } catch (error) {
-      setFailed(error instanceof SaleStoreError && error.code === 'counted' ? t.cash.counted : t.closeDay.saveFailed);
+    const problem = await onCompare(DENOMINATIONS.map((note) => ({ note, count: count(note) })));
+    if (problem) {
+      setFailed(problem);
       setBusy(false);
     }
   };
@@ -129,13 +161,11 @@ function Count({ sale }: { sale: SaleSnapshot }) {
         }}
       >
         <header className="flex items-center gap-8">
-          <IconButton label={t.common.back} onClick={() => void navigate('/sell')}>
+          <IconButton label={t.common.back} onClick={onBack}>
             <ArrowLeft size={24} aria-hidden />
           </IconButton>
-          <span className="type-strong min-w-0 flex-1 text-foreground">{t.closeDay.back}</span>
-          <Button variant="secondary" onClick={() => setCash(true)}>
-            {t.sell.cashRow}
-          </Button>
+          <span className="type-strong min-w-0 flex-1 text-foreground">{back}</span>
+          {end}
         </header>
         <div className="flex flex-col gap-4">
           <h1 className="type-page text-foreground">{wide ? t.closeDay.countTitle : t.closeDay.countTitlePhone}</h1>
@@ -188,7 +218,6 @@ function Count({ sale }: { sale: SaleSnapshot }) {
           <Keypad onKey={press} backLabel={t.pay.backspace} className="w-full" />
         </aside>
       )}
-      <CashSheet open={cash} onClose={() => setCash(false)} tillNumber={sale.till?.number ?? 1} />
     </div>
   );
 }
@@ -456,5 +485,165 @@ export function CashSheet({ open, onClose, tillNumber }: { open: boolean; onClos
         {failed && <Notice tone="problem" title={failed} />}
       </form>
     </Sheet>
+  );
+}
+
+// ---- A till stranded on a removed device ----
+
+/**
+ * /today/till/:shiftId: the owner counts and closes a till whose device was removed, from their own
+ * device and online (POST /api/shifts/:id/count and close). The server allows only the owner, and
+ * records and flags it. The expected amount is shown only after the count is saved.
+ */
+export function StrandedCloseScreen() {
+  return (
+    <SignedIn>{(me, current) => (can(current.roles, 'run_business') ? <StrandedClose me={me} /> : <NotAllowed me={me} current={current} />)}</SignedIn>
+  );
+}
+
+function StrandedClose({ me }: { me: Me }) {
+  const { t } = useText();
+  const navigate = useNavigate();
+  const { shiftId = '' } = useParams();
+  const name = (useLocation().state as { name?: string } | null)?.name ?? '';
+  const [counted, setCounted] = useState<(ShiftCounted & { deviceTime: string }) | null>(null);
+  const [closed, setClosed] = useState(false);
+
+  if (closed && counted) {
+    return (
+      <Frame back={t.today.title} onBack={() => void navigate('/today')}>
+        <h1 className="type-page text-foreground">{t.closeDay.closedTitle}</h1>
+        <StrandedSum counted={counted} />
+        <Button variant="primary" className="self-start" onClick={() => void navigate('/today')}>
+          {t.today.title}
+        </Button>
+      </Frame>
+    );
+  }
+  if (counted) return <StrandedSummary me={me} shiftId={shiftId} name={name} counted={counted} onClosed={() => setClosed(true)} />;
+  return (
+    <Count
+      back={name ? fill(t.closeDay.strandedBack, { name }) : t.devices.title}
+      onBack={() => void navigate('/more/devices')}
+      onCompare={async (byNote) => {
+        const deviceTime = new Date().toISOString();
+        try {
+          const answer = await api.countStranded(shiftId, { byNote, counted: byNote.reduce((a, b) => a + b.note * b.count, 0), deviceTime });
+          setCounted({ ...answer, deviceTime });
+          return null;
+        } catch (error) {
+          const failure = asFailure(error);
+          return failure.code === 'offline' ? t.closeDay.strandedOffline : failure.reason === 'counted_already' ? t.closeDay.strandedCounted : t.closeDay.saveFailed;
+        }
+      }}
+    />
+  );
+}
+
+function StrandedSum({ counted }: { counted: ShiftCounted }) {
+  const { t } = useText();
+  return (
+    <DarkSum title={t.closeDay.cashToday} className="lg:w-[480px] lg:shrink-0 lg:self-start">
+      <DarkRow label={t.closeDay.shouldBe} amount={formatShillings(counted.expected)} />
+      <DarkRow label={t.closeDay.counted} amount={formatShillings(counted.counted)} result />
+      {counted.difference !== 0 && (
+        <DarkRow label={counted.difference < 0 ? t.closeDay.missing : t.closeDay.extra} amount={formatShillings(Math.abs(counted.difference))} result tone="highlight" />
+      )}
+      {counted.byMethod
+        .filter((one) => one.method !== 'cash' && one.amount !== 0)
+        .map((one) => (
+          <DarkRow key={one.method} label={t.pay.methods[one.method]} amount={signed(one.amount)} tone="muted" />
+        ))}
+    </DarkSum>
+  );
+}
+
+/** The owner explains a difference and signs the close with their own password. */
+function StrandedSummary({ me, shiftId, name, counted, onClosed }: { me: Me; shiftId: string; name: string; counted: ShiftCounted & { deviceTime: string }; onClosed: () => void }) {
+  const { t, language } = useText();
+  const [explanation, setExplanation] = useState('');
+  const [tried, setTried] = useState(false);
+  const [asking, setAsking] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
+  const difference = counted.difference;
+  const needsWhy = difference !== 0 && !explanation.trim();
+  const title =
+    difference < 0
+      ? fill(t.closeDay.missingTitle, { amount: formatShillings(-difference) })
+      : difference > 0
+        ? fill(t.closeDay.extraTitle, { amount: formatShillings(difference) })
+        : t.closeDay.rightTitle;
+
+  return (
+    <div className="flex min-h-dvh flex-col bg-background">
+      <PatternBand size="slim" />
+      <main className="flex flex-1 flex-col gap-20 p-16 lg:flex-row lg:gap-40 lg:px-64 lg:py-24">
+        <div className="flex min-w-0 flex-1 flex-col gap-20">
+          <div className="flex flex-col gap-4">
+            <h1 className="type-section break-words text-foreground lg:type-page">{title}</h1>
+            <p className="type-body text-muted-foreground">
+              {fill(t.closeDay.strandedIntro, { name: name || t.devices.title, date: shopDayTime(counted.deviceTime, language), person: me.person.fullName })}
+            </p>
+          </div>
+          <div className="lg:hidden">
+            <StrandedSum counted={counted} />
+          </div>
+          <TextField
+            label={t.closeDay.what}
+            hint={t.closeDay.whatHint}
+            value={explanation}
+            maxLength={500}
+            onChange={(event) => setExplanation(event.target.value)}
+            error={tried && needsWhy ? t.closeDay.whatNeeded : undefined}
+          />
+          {failed && <Notice tone="problem" title={failed} />}
+          <Button
+            variant="primary"
+            className="mt-auto md:self-start"
+            onClick={() => {
+              setTried(true);
+              if (!needsWhy) setAsking(true);
+            }}
+          >
+            <Lock size={20} aria-hidden />
+            {t.closeDay.close}
+          </Button>
+        </div>
+        <div className="hidden lg:block">
+          <StrandedSum counted={counted} />
+        </div>
+      </main>
+      <ApproveSheet
+        action="close_shift"
+        open={asking}
+        onClose={() => setAsking(false)}
+        ask={async (login, password): Promise<ApprovalResult> => {
+          let token;
+          try {
+            token = await api.approve({ action: 'close_shift', saleId: shiftId, amount: difference, login, password });
+          } catch (error) {
+            const failure = asFailure(error);
+            if (failure.code === 'wrong_sign_in' || failure.code === 'paused' || failure.code === 'not_allowed') return { ok: false, why: failure.code };
+            throw error;
+          }
+          const approval: Approval = { id: token.approvalId, action: 'close_shift', amount: difference, approvedBy: token.approvedBy, method: 'online', token: token.token };
+          try {
+            await api.closeStranded(shiftId, { explanation: explanation.trim() || null, deviceTime: new Date().toISOString(), approvals: [approval] });
+            onClosed();
+          } catch (error) {
+            const failure = asFailure(error);
+            setFailed(failure.reason === 'explanation_needed' ? t.closeDay.whatNeeded : failure.code === 'offline' ? t.closeDay.strandedOffline : t.closeDay.closeFailed);
+          }
+          return { ok: true, approval, method: 'online' };
+        }}
+        onApproved={() => setAsking(false)}
+      >
+        <Sum>
+          <SumRow label={t.closeDay.shouldBe} amount={formatShillings(counted.expected)} />
+          <SumRow label={t.closeDay.counted} amount={formatShillings(counted.counted)} />
+          {difference !== 0 && <SumRow label={difference < 0 ? t.closeDay.missing : t.closeDay.extra} amount={formatShillings(Math.abs(difference))} result />}
+        </Sum>
+      </ApproveSheet>
+    </div>
   );
 }

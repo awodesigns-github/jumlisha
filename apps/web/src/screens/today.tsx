@@ -3,13 +3,14 @@ import { Banknote, ChevronRight, ClipboardCheck, Lock, RotateCcw, TriangleAlert,
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { useNavigate, useParams } from 'react-router';
 import { Virtuoso } from 'react-virtuoso';
-import { Button } from '../ui/button';
+import { Button, TextButton } from '../ui/button';
 import { Chips } from '../ui/chips';
 import { Sheet } from '../ui/dialog';
 import { Badge, Notice } from '../ui/notice';
 import { AppScreen, CardList, CardRow, RowArrow, SectionTitle } from '../ui/screen';
 import { Sum, SumRow } from '../ui/sum-row';
 import { fill, useText } from '../ui/text';
+import { say } from '../ui/toast';
 import type { Text } from '../ui/text/en';
 import { api, asFailure, type ApiFailure } from './api';
 import { DarkRow, DarkSum, dayWindow, shopClock, shopDate, shopDayTime, signed, useLate } from './day-parts';
@@ -17,7 +18,9 @@ import { SignedIn } from './home';
 import { NotAllowed } from './not-allowed';
 import { ErrorNotice } from './parts';
 import { maySeeDay, shellOf } from './product-parts';
+import { useProducts } from './products-data';
 import { thousandths } from './sell-parts';
+import { amountText } from './stock-parts';
 
 /** Reads from the server: Today and Sales need the internet (rules.md, Working without internet). */
 function useRead<T>(read: () => Promise<T>, keys: readonly unknown[]): { data: T | null; failure: ApiFailure | null; again: () => void } {
@@ -83,11 +86,14 @@ function TodayView({ me, current }: { me: Me; current: CurrentBusiness }) {
   const navigate = useNavigate();
   const [day, setDay] = useState<'today' | 'yesterday'>('today');
   const date = shopDate(day === 'today' ? new Date() : new Date(Date.now() - 86_400_000));
-  const { data, failure, again } = useRead(() => api.today(date), [date]);
+  const [withSeen, setWithSeen] = useState(false);
+  const { data, failure, again } = useRead(() => api.today(date, withSeen), [date, withSeen]);
   const shown = data?.date === date ? data : null;
   const late = useLate(!shown && !failure);
   const [open, setOpen] = useState<AttentionItem | null>(null);
-  const count = shown?.needsAttention.length ?? 0;
+  const unseen = shown?.needsAttention.filter((item) => !item.seen) ?? [];
+  const seen = shown?.needsAttention.filter((item) => item.seen) ?? [];
+  const count = unseen.length;
   const title = !shown ? t.today.title : count === 0 ? t.today.allRight : count === 1 ? t.today.needsLookOne : fill(t.today.needsLook, { count });
 
   return (
@@ -112,24 +118,17 @@ function TodayView({ me, current }: { me: Me; current: CurrentBusiness }) {
             {count === 0 ? (
               <p className="type-body text-muted-foreground">{t.today.attentionNone}</p>
             ) : (
-              <CardList label={t.today.attention}>
-                {shown.needsAttention.map((item) => (
-                  <CardRow
-                    key={item.id}
-                    icon={attentionIcon(item.kind)}
-                    title={t.today.kinds[item.kind]}
-                    detail={`${item.byName || t.common.you}, ${shopClock(item.at, language)}`}
-                    end={
-                      <>
-                        {item.amount !== null && <span className="type-amount-row shrink-0 text-foreground">{signed(item.amount)}</span>}
-                        <RowArrow />
-                      </>
-                    }
-                    onClick={() => (SALE_KINDS.includes(item.kind) ? void navigate(`/sales/${item.targetId}`) : setOpen(item))}
-                  />
-                ))}
-              </CardList>
+              <AttentionList items={unseen} onOpen={(item) => (SALE_KINDS.includes(item.kind) ? void navigate(`/sales/${item.targetId}`) : setOpen(item))} />
             )}
+            {withSeen && seen.length > 0 && (
+              <>
+                <SectionTitle>{t.today.seenTitle}</SectionTitle>
+                <AttentionList items={seen} onOpen={(item) => (SALE_KINDS.includes(item.kind) ? void navigate(`/sales/${item.targetId}`) : setOpen(item))} />
+              </>
+            )}
+            <TextButton className="self-start" onClick={() => setWithSeen(!withSeen)}>
+              {withSeen ? t.today.hideSeen : t.today.showSeen}
+            </TextButton>
             <SectionTitle>{t.today.tills}</SectionTitle>
             <CardList label={t.today.tills}>
               {shown.tills.map((till) => (
@@ -147,11 +146,91 @@ function TodayView({ me, current }: { me: Me; current: CurrentBusiness }) {
                 />
               ))}
             </CardList>
+            <Sellers t={t} today={shown} />
           </>
         )}
       </div>
-      <AttentionSheet item={open} onClose={() => setOpen(null)} />
+      <AttentionSheet
+        item={open}
+        onClose={() => setOpen(null)}
+        onSeen={() => {
+          setOpen(null);
+          again();
+        }}
+      />
     </AppScreen>
+  );
+}
+
+/** A difference is checked; a flag is seen. Both are kept as a record with who and when. */
+const CHECKED_KINDS: readonly AttentionItem['kind'][] = ['closing_difference', 'count_difference'];
+
+function AttentionList({ items, onOpen }: { items: AttentionItem[]; onOpen: (item: AttentionItem) => void }) {
+  const { t, language } = useText();
+  return (
+    <CardList label={t.today.attention}>
+      {items.map((item) => (
+        <CardRow
+          key={item.id}
+          icon={attentionIcon(item.kind)}
+          title={t.today.kinds[item.kind]}
+          detail={
+            item.seen
+              ? fill(CHECKED_KINDS.includes(item.kind) ? t.today.checkedBy : t.today.seenBy, { name: item.seen.byName, time: shopDayTime(item.seen.at, language) })
+              : `${item.byName || t.common.you}, ${shopClock(item.at, language)}`
+          }
+          end={
+            <>
+              {item.amount !== null && <span className="type-amount-row shrink-0 text-foreground">{signed(item.amount)}</span>}
+              <RowArrow />
+            </>
+          }
+          onClick={() => onOpen(item)}
+        />
+      ))}
+    </CardList>
+  );
+}
+
+/** 9.3: the five best sellers by money taken, and counted items with stock that have not sold in 30 days. */
+function Sellers({ t, today }: { t: Text; today: Today }) {
+  // Quantities are in base units: grams and millilitres for weighed items, read from the device copy.
+  const { products } = useProducts();
+  const amount = (productId: string, value: number) => amountText(t, products?.find((one) => one.id === productId)?.baseUnit ?? 'piece', value);
+  const daysSince = (at: string) => Math.max(1, Math.floor((Date.now() - new Date(at).getTime()) / 86_400_000));
+  return (
+    <>
+      {today.sellingMost.length > 0 && (
+        <>
+          <SectionTitle>{t.today.sellingMost}</SectionTitle>
+          <CardList label={t.today.sellingMost}>
+            {today.sellingMost.map((one) => (
+              <CardRow
+                key={one.productId}
+                title={one.name}
+                detail={fill(t.today.soldCount, { count: amount(one.productId, one.quantity) })}
+                end={<span className="type-amount-row shrink-0 text-foreground">{formatShillings(one.total)}</span>}
+              />
+            ))}
+          </CardList>
+        </>
+      )}
+      {today.notMoving.length > 0 && (
+        <>
+          <SectionTitle>{t.today.notMoving}</SectionTitle>
+          <CardList label={t.today.notMoving}>
+            {today.notMoving.map((one) => (
+              <CardRow
+                key={one.productId}
+                title={one.name}
+                detail={one.lastSoldAt ? fill(t.today.noSaleFor, { days: daysSince(one.lastSoldAt) }) : t.today.neverSold}
+                end={<span className="type-amount-row shrink-0 text-foreground">{fill(t.today.leftCount, { count: amount(one.productId, one.onHand) })}</span>}
+              />
+            ))}
+          </CardList>
+        </>
+      )}
+    </>
   );
 }
 
@@ -174,9 +253,12 @@ function Day({ t, today }: { t: Text; today: Today }) {
 }
 
 /** A return, a till's close or a count: what is known of it, and its sale when it is one. */
-function AttentionSheet({ item, onClose }: { item: AttentionItem | null; onClose: () => void }) {
+function AttentionSheet({ item, onClose, onSeen }: { item: AttentionItem | null; onClose: () => void; onSeen: () => void }) {
   const { t, language } = useText();
   const navigate = useNavigate();
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<ApiFailure | null>(null);
+  useEffect(() => setFailure(null), [item]);
   // An offline approval may be on a sale: look it up.
   const [sale, setSale] = useState<SaleDetail | null | 'none'>(null);
   useEffect(() => {
@@ -192,6 +274,7 @@ function AttentionSheet({ item, onClose }: { item: AttentionItem | null; onClose
     };
   }, [item]);
   if (!item) return null;
+  const checked = CHECKED_KINDS.includes(item.kind);
   return (
     <Sheet
       open
@@ -206,12 +289,39 @@ function AttentionSheet({ item, onClose }: { item: AttentionItem | null; onClose
               {t.today.seeSale}
             </Button>
           )}
+          {!item.seen && (
+            <Button
+              variant={sale && sale !== 'none' ? 'secondary' : 'primary'}
+              wide
+              disabled={busy}
+              onClick={() => {
+                setBusy(true);
+                setFailure(null);
+                api
+                  .markSeen(item.id)
+                  .then(() => {
+                    say(checked ? t.today.markedChecked : t.today.markedSeen);
+                    onSeen();
+                  })
+                  .catch((error: unknown) => setFailure(asFailure(error)))
+                  .finally(() => setBusy(false));
+              }}
+            >
+              {checked ? t.today.markChecked : t.today.markSeen}
+            </Button>
+          )}
           <Button variant="secondary" wide onClick={onClose}>
             {t.common.close}
           </Button>
         </>
       }
     >
+      <ErrorNotice failure={failure} />
+      {item.seen && (
+        <p className="type-small text-muted-foreground">
+          {fill(checked ? t.today.checkedBy : t.today.seenBy, { name: item.seen.byName, time: shopDayTime(item.seen.at, language) })}
+        </p>
+      )}
       {item.amount !== null && (
         <Sum>
           <SumRow label={item.kind === 'own_refund' ? t.slip.moneyBack : t.slip.total} amount={signed(item.amount)} result />

@@ -7,6 +7,14 @@ import type {
   BarcodeFound,
   BarcodeNew,
   BusinessDetails,
+  CountReasons,
+  ExportFile,
+  ShiftClose,
+  ShiftCount,
+  ShiftCounted,
+  ApprovalAsk,
+  ApprovalToken,
+  StockSummary,
   DeviceRow,
   SaleDetail,
   SalesPage,
@@ -76,6 +84,8 @@ export class ApiFailure extends Error {
     readonly productName?: string,
     /** The server's reason for a refusal, such as real_sale or switch_not_ready. */
     readonly reason?: string,
+    /** For open_shift when removing a device: its till's shifts not closed yet. */
+    readonly shiftIds?: string[],
   ) {
     super(code);
   }
@@ -103,7 +113,9 @@ async function call<T>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, 
   }
   const code: ShownError =
     error.code && ERROR_CODES.includes(error.code) ? error.code : response.status === 401 ? 'not_signed_in' : response.status === 403 ? 'not_allowed' : 'unknown';
-  throw new ApiFailure(code, response.status, error.retryAt, error.productId, error.productName, typeof error.reason === 'string' ? error.reason : undefined);
+  const extra = error as { shiftIds?: unknown };
+  const shiftIds = Array.isArray(extra.shiftIds) ? extra.shiftIds.filter((one): one is string => typeof one === 'string') : undefined;
+  throw new ApiFailure(code, response.status, error.retryAt, error.productId, error.productName, typeof error.reason === 'string' ? error.reason : undefined, shiftIds);
 }
 
 const token = (value: string) => encodeURIComponent(value);
@@ -157,6 +169,10 @@ export const api = {
   /** The stock of one shelf: how a helper reads stock during a shelf check. */
   shelfStock: (categoryId: string) => call<StockPage>('GET', `/stock?categoryId=${token(categoryId)}`),
   movements: (variantId: string) => call<StockMovement[]>('GET', `/stock/${token(variantId)}/movements`),
+  /** 7.6: sums per reason over the last days. */
+  stockSummary: (variantId: string, days = 30) => call<StockSummary>('GET', `/stock/${token(variantId)}/summary?days=${days}`),
+  /** 7.5: why each difference, only after the count is accepted (accepting needs internet already). */
+  countReasons: (countId: string, body: CountReasons) => call<void>('POST', `/counts/${token(countId)}/reasons`, body),
   receive: (body: Delivery) => call<void>('POST', '/deliveries', body),
   correct: (body: StockCorrection) => call<void>('POST', '/stock/corrections', body),
   // A2
@@ -173,7 +189,22 @@ export const api = {
   switchList: () => call<SwitchList>('GET', '/switch'),
   startSelling: () => call<void>('POST', '/switch/start'),
   // A5. Returns, cash and closing go through the device (offline/day-store.ts), never from here.
-  today: (date?: string) => call<Today>('GET', date ? `/today?date=${token(date)}` : '/today'),
+  today: (date?: string, includeSeen = false) => {
+    const params = new URLSearchParams();
+    if (date) params.set('date', date);
+    if (includeSeen) params.set('includeSeen', 'true');
+    const text = params.toString();
+    return call<Today>('GET', text ? `/today?${text}` : '/today');
+  },
+  /** "Mark as seen" or "Mark as checked": kept as a record. */
+  markSeen: (id: string) => call<void>('POST', `/attention/${token(id)}/seen`),
+  /**
+   * A till stranded on a removed device: only its owner counts and closes it, from Today, online.
+   * The till's own device goes through day-store instead.
+   */
+  countStranded: (shiftId: string, body: ShiftCount) => call<ShiftCounted>('POST', `/shifts/${token(shiftId)}/count`, body),
+  approve: (body: ApprovalAsk) => call<ApprovalToken>('POST', '/approvals', body),
+  closeStranded: (shiftId: string, body: ShiftClose) => call<void>('POST', `/shifts/${token(shiftId)}/close`, body),
   sales: (query: { from?: string; to?: string; tillId?: string; cursor?: string }) => {
     const params = new URLSearchParams(Object.entries(query).filter((entry): entry is [string, string] => Boolean(entry[1])));
     const text = params.toString();
@@ -184,9 +215,12 @@ export const api = {
   business: () => call<BusinessDetails>('GET', '/business'),
   changeBusiness: (body: BusinessDetails) => call<void>('PUT', '/business', body),
   devices: () => call<DeviceRow[]>('GET', '/devices'),
-  removeDevice: (id: string) => call<void>('DELETE', `/devices/${token(id)}`),
+  /** 409 with reason open_shift when its till is not closed: the owner confirms with { confirm: true }. */
+  removeDevice: (id: string, confirm = false) => call<void>('DELETE', `/devices/${token(id)}`, confirm ? { confirm: true } : undefined),
   /** Everything as CSV files in one zip, for a plain download link. Owner only; the server records it. */
   everythingAddress: '/api/export.zip',
+  /** One file of it alone (9.8). */
+  fileAddress: (file: ExportFile) => `/api/export/${token(file)}.csv`,
 };
 
 /** The device id, made once and kept in this browser. */
