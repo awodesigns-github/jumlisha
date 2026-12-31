@@ -43,3 +43,12 @@ The Stage 2 tests for these journeys in `tests.md` pass.
 - The phone bottom bar (Today, Sales, Stock, More) waits for phase 5, when Today and Sales exist.
 - Figma 11.13 invites a helper by phone or email; the MVP takes email only.
 - Added to the contract: `CurrentBusiness.endsAt` (so a helper's device stops at the end date, also offline) and `GET /api/imports/:id/waiting`.
+
+## Decided in the security review
+
+- **Opening stock** needs the right to change stock. A helper may give it only on a product they added that has no stock yet. Corrections, deliveries, counts and imports are capped at 10,000,000 base units.
+- **Each option waits for its own price.** A product is sellable only when none of its options waits.
+- **Device times** for counts, shelf checks, corrections and deliveries are refused more than 24 hours ahead or 15 days behind the server, and a count line may not be dated more than 10 minutes before its count opened. Offline sales keep their own rules.
+- **Undo** is refused once a product, option, barcode or unit changed after the import.
+- **A helper changes** only a product they added that still waits for its price. A helper reads stock one shelf at a time until their end date.
+- **Staff signed in** counts sign-ins to this business only.
